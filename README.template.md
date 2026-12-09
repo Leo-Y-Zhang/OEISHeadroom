@@ -3,6 +3,11 @@
 Find the OEIS sequences that stopped early because somebody's brute force ran
 out of patience, then finish the job.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/oeisheadroom-dark.svg">
+  <img alt="Seven rows of squares: hollow for each sequence's published terms, filled for the new ones" src="docs/media/oeisheadroom-light.svg" width="100%">
+</picture>
+
 The OEIS marks sequences whose author wants more terms with the keyword `more`.
 There are 26,751 of them, and almost none are attackable: probable-prime
 searches are a specialist sport, and the famous short sequences are short

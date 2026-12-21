@@ -65,6 +65,15 @@ def test_gate_rejects_removed_snapshot_value(project):
     assert cli.main(["verify"]) == 1
 
 
+def test_gate_rejects_a_snapshot_sequence_with_no_module(project, capsys):
+    _, snapshot, _ = project
+    doc = json.loads(snapshot.read_text())
+    doc["sequences"]["A000002"] = {"data": [1, 1, 2]}
+    snapshot.write_text(json.dumps(doc))
+    assert cli.main(["verify"]) == 1
+    assert "1/2 sequences" in capsys.readouterr().out
+
+
 def test_bfile_writes_verified_extension_and_checks_it(project):
     _, _, out = project
     assert cli.main(["bfile"]) == 0

@@ -44,6 +44,14 @@ jobs:
         # data, so it does not silently stop working when the network does.
         run: oeisheadroom verify
 
+      - name: README is what the verifier prints
+        # The gate passes a module that computes fewer new terms than it used
+        # to; the README would go on claiming the old number.
+        if: matrix.python-version == '3.13'
+        run: |
+          python make_readme.py
+          git diff --exit-code README.md
+
       - name: Prove the gate can go red
         # A gate never observed failing is decoration. Corrupt one computed
         # term and require the same command to reject it -- otherwise a

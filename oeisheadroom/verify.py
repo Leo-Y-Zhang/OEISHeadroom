@@ -237,6 +237,11 @@ def check_all(seq_dir: str, snapshot_path: str,
     for p in paths:
         sid = os.path.splitext(os.path.basename(p))[0].upper()
         out.append(check_one(p, snapshot, (extend_to or {}).get(sid)))
+    # Default-deny the other way round too: a sequence the snapshot names and no
+    # module computes is an unchecked claim, not one fewer sequence to check.
+    for sid in sorted(set(snapshot) - {r.seq_id for r in out}):
+        out.append(Result(sid, False, "in the snapshot, but no module computes it",
+                          len(snapshot[sid].get("data") or [])))
     return out
 
 

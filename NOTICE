@@ -1,0 +1,10 @@
+OEISHeadroom - finds and extends OEIS sequences that stopped early
+Copyright 2026 Leo Y. Zhang
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+Not covered: material from the On-Line Encyclopedia of Integer Sequences
+(sequence names and published terms in `survey.json` and the tests).
+It is (c) The OEIS Foundation Inc. and its contributors, licensed CC BY-SA 4.0
+<https://creativecommons.org/licenses/by-sa/4.0/>, and is used here under those
+terms.

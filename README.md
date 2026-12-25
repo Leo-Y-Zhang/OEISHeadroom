@@ -222,5 +222,6 @@ again and fails if the committed file differs.
 
 ## Licence
 
-Proprietary source-available -- see [LICENSE](LICENSE). You may read it, run it,
-and publish what you find, including a refutation.
+Apache License 2.0, see [LICENSE](LICENSE): use it, change it and share it, also
+commercially, as long as the notices stay. [NOTICE](NOTICE) lists what the
+licence does not cover.

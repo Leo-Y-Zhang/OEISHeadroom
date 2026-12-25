@@ -4,7 +4,13 @@ Copyright 2026 Leo Y. Zhang
 Licensed under the Apache License, Version 2.0. See LICENSE.
 
 Not covered: material from the On-Line Encyclopedia of Integer Sequences
-(sequence names and published terms in `survey.json` and the tests).
+(sequence names and published terms in `survey.json`, `published.json`, the
+PUBLISHED lists in `sequences/`, the README and the tests).
 It is (c) The OEIS Foundation Inc. and its contributors, licensed CC BY-SA 4.0
 <https://creativecommons.org/licenses/by-sa/4.0/>, and is used here under those
 terms.
+
+Not covered: the typefaces embedded in the pictures in `docs/media/` (Newsreader,
+Copyright 2020 The Newsreader Project Authors; IBM Plex Mono, Copyright 2017 IBM
+Corp. with Reserved Font Name "Plex").
+They are under the SIL Open Font License 1.1 <https://openfontlicense.org>.

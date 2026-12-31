@@ -1,12 +1,16 @@
 """Exercise the CLI's rejection and export checks with a tiny real module."""
 
+import datetime
 import json
+import pathlib
+import re
 
 import pytest
 
 from oeisheadroom import __main__ as cli
 from oeisheadroom import verify
 
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 BASE = [2, 3, 5]
 FULL = [2, 3, 5, 7, 11]
 BFILE = "# A000001: Table of n, a(n) for n = 0..4.\n0 2\n1 3\n2 5\n3 7\n4 11\n"
@@ -24,9 +28,12 @@ def project(tmp_path, monkeypatch):
     snapshot.write_text(json.dumps({"fetched_utc": "2000-01-01T00:00:00Z",
                                    "sequences": {"A000001": {"data": BASE}}}),
                         encoding="utf-8")
+    accepted = tmp_path / "accepted.json"
+    accepted.write_text('{"new_terms": {"A000001": 2}}')
     out = tmp_path / "exports"
     monkeypatch.setattr(cli, "SEQ_DIR", str(seqs))
     monkeypatch.setattr(cli, "SNAPSHOT", str(snapshot))
+    monkeypatch.setattr(cli, "ACCEPTED", str(accepted))
     monkeypatch.setattr(cli, "BFILE_DIR", str(out))
 
     def no_fetch(*args, **kwargs):
@@ -124,17 +131,57 @@ def test_bfile_refuses_failed_sequence_and_preserves_existing_export(project):
     assert path.read_text() == "previous export\n"
 
 
-@pytest.mark.parametrize("body, data, status", [
-    (BFILE, FULL, "CONFIRMED"),
-    (BFILE.replace("3 7", "3 8"), FULL, "MISMATCH"),
-    (BFILE, [2, 3, 5, 8, 11], "MISMATCH"),
-    (BFILE.replace("1 3\n", ""), FULL, "REVISED"),
-    ("0 2\n1 3\n", FULL, "REVISED"),  # truncated inside baseline
-    (BFILE + "5", FULL, "UNREACHABLE"),  # truncated mid-row
-    (None, FULL, "UNREACHABLE"),
+ENTRY = "%I A000001 #1\n%S A000001 2,3,5,7,11\n%O A000001 0,1\n"
+
+
+@pytest.mark.parametrize("entry, status", [
+    (ENTRY, "CONFIRMED"),
+    (ENTRY.replace("11", "11,13"), "AHEAD"),
+    (ENTRY.replace(",7,", ",8,"), "MISMATCH"),
+    (ENTRY.replace(",3,", ",4,"), "REVISED"),
+    (ENTRY.replace("0,1", "1,1"), "REVISED"),      # every index moved by one
+    (ENTRY.replace(",11", ""), "MISSING"),         # one accepted term taken out
+    (ENTRY.replace(",7,11", ""), "MISSING"),       # both, which looks like PENDING
+    (ENTRY.replace(",11", ","), "UNREACHABLE"),    # cut off after a comma
+    (None, "UNREACHABLE"),
 ])
-def test_live_cli_failure_changes_exit_status(project, monkeypatch, capsys, body, data, status):
-    monkeypatch.setattr(verify, "fetch_bfile", lambda _: body)
-    monkeypatch.setattr(verify, "fetch_published", lambda _: data)
-    assert cli.main(["verify", "--live"]) == (0 if status == "CONFIRMED" else 1)
-    assert status in capsys.readouterr().out
+def test_live_cli_failure_changes_exit_status(project, monkeypatch, capsys, entry, status):
+    monkeypatch.setattr(verify, "fetch_entry", lambda _: entry)
+    today = datetime.datetime.now(datetime.UTC).isoformat()
+    monkeypatch.setattr(verify, "_get", lambda *_: today.encode())
+    assert cli.main(["verify", "--live"]) == (0 if status in ("CONFIRMED", "AHEAD") else 1)
+    assert f"A000001  {status} " in capsys.readouterr().out
+
+
+def test_live_cli_fails_on_an_old_export_though_every_term_is_in_it(project, monkeypatch, capsys):
+    monkeypatch.setattr(verify, "fetch_entry", lambda _: ENTRY)
+    monkeypatch.setattr(verify, "_get", lambda *_: b"2026-10-01T03:00:21-04:00\n")
+    assert cli.main(["verify", "--live"]) == 1
+    printed = capsys.readouterr().out
+    assert "A000001  CONFIRMED " in printed
+    assert "NOT confirmed: export STALE" in printed
+
+
+@pytest.mark.parametrize("made, status", [("2026-10-01T03:00:21-04:00", "STALE"), ("<html>", "UNREACHABLE")])
+def test_a_snapshot_of_an_old_export_is_refused(project, monkeypatch, capsys, made, status):
+    """The file would give the day of the fetch as the day the OEIS published these terms."""
+    out = project[1].parent / "today.json"
+    monkeypatch.setattr(verify, "fetch_entry", lambda _: ENTRY)
+    monkeypatch.setattr(verify, "_get", lambda *_: made.encode())
+    assert cli.main(["snapshot", "--out", str(out)]) == 1
+    assert f"export {status}" in capsys.readouterr().err
+    assert not out.exists()
+
+    now = datetime.datetime.now(datetime.UTC).isoformat()
+    monkeypatch.setattr(verify, "_get", lambda *_: now.encode())
+    assert cli.main(["snapshot", "--out", str(out)]) == 0
+    assert json.loads(out.read_text())["sequences"]["A000001"]["data"] == FULL
+
+
+def test_the_accepted_terms_are_the_new_terms_of_the_readme():
+    """All 123 are in the OEIS. A record with fewer would let the rest disappear."""
+    accepted = json.loads((ROOT / "accepted.json").read_text(encoding="utf-8"))["new_terms"]
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    ranges = re.findall(r"^\*\*(A\d{6})\*\* -- a\((\d+)\)\.\.a\((\d+)\):$", readme, re.M)
+    assert accepted == {sid: int(last) - int(first) + 1 for sid, first, last in ranges}
+    assert sum(accepted.values()) == 123

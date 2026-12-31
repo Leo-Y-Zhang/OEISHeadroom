@@ -156,11 +156,19 @@ def rooted_forests(n):
                          for rest in rooted_forests(n - size)}))
 
 
+def marked(forest):
+    """The forest once for each vertex, with that vertex marked."""
+    for i, tree in enumerate(forest):
+        rest = forest[:i] + forest[i + 1:]
+        yield rest, "this root", tree
+        for branch in marked(tree):
+            yield rest, "in this tree", branch
+
+
 def forest_orbits(forest):
-    parts = []
-    for tree, copies in Counter(forest).items():
-        parts.extend(copies * size for size in (1,) + forest_orbits(tree))
-    return tuple(sorted(parts))
+    # Vertices are interchangeable exactly when marking them gives isomorphic forests. That
+    # k equal branches make orbits k times as large is what the programs use, so not used here.
+    return tuple(sorted(Counter(marked(forest)).values()))
 
 
 def unrooted_orbits(tree):
@@ -190,6 +198,37 @@ def test_orbit_partition_algorithms_against_actual_small_forests_and_trees():
     assert a347414.terms(8) == forest_counts
     assert a337114.terms(8) == tree_counts
     assert a347414.terms(0) == a337114.terms(0) == []
+
+
+def test_the_power_series_counts_the_trees_of_every_single_partition():
+    """Not only how many partitions occur: how many forests and trees each of them has."""
+    series = load_module(str(SEQUENCES.parent / "second" / "orbit_series.py"))
+
+    def shape(tree):
+        """The same for two drawings of one tree without a root: the least of its rootings."""
+        edges = [[]]
+
+        def build(children, vertex):
+            for child in children:
+                edges[vertex].append(len(edges))
+                edges.append([vertex])
+                build(child, len(edges) - 1)
+
+        def code(vertex, parent):
+            return tuple(sorted(code(w, vertex) for w in edges[vertex] if w != parent))
+
+        build(tree, 0)
+        return min(code(vertex, None) for vertex in range(len(edges)))
+
+    def by_partition(counted):
+        return {tuple(series.variables(monomial)): c for monomial, c in counted.items()}
+
+    trees, forests = series.rooted(9)
+    for n in range(1, 10):
+        assert by_partition(forests[n]) == Counter(forest_orbits(f) for f in rooted_forests(n))
+        different = {shape(tree): tree for tree in rooted_forests(n - 1)}
+        assert (by_partition(series.unrooted(trees, n))
+                == Counter(unrooted_orbits(tree) for tree in different.values()))
 
 
 def test_orbit_partition_encoding_scales_parts_without_losing_multiplicity():

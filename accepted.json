@@ -1,0 +1,12 @@
+{
+ "source": "All of these were in the OEIS and equal in the Monday run of 28 December 2026, https://github.com/Leo-Y-Zhang/OEISHeadroom/actions/runs/52337271214",
+ "new_terms": {
+  "A319381": 28,
+  "A323586": 27,
+  "A325555": 16,
+  "A325556": 17,
+  "A337114": 12,
+  "A347414": 13,
+  "A353403": 10
+ }
+}

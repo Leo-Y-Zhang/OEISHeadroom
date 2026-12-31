@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Find OEIS sequences that stopped early because a brute force ran out of patience, then extend them."
 readme = "README.md"
 requires-python = ">=3.11"
-# No dependencies. The survey is a regex pass over two gzipped text files and
+# No dependencies. The survey is a regex pass over one gzipped archive and
 # the sequence implementations are pure combinatorics; adding numpy would buy
 # nothing and cost anyone who wants to re-run the verification.
 dependencies = []

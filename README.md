@@ -9,7 +9,7 @@ out of patience, then finish the job.
 </picture>
 
 The OEIS marks sequences whose author wants more terms with the keyword `more`.
-There are 26,751 of them, and almost none are attackable: probable-prime
+There were 26,751 of them on 2026-08-30, and almost none are attackable: probable-prime
 searches are a specialist sport, and the famous short sequences are short
 because supercomputers have already failed at them. This finds the residue --
 **1,765 counting sequences** whose published data stops at a value small
@@ -119,21 +119,26 @@ Three properties of the gate are deliberate:
 ## The second program
 
 Agreement with the published terms says little about a mistake that begins further out. So
-five of the seven sequences are counted twice. [`second/plain_count.c`](second/plain_count.c)
-lists the objects one at a time: it builds each composition, plane partition or tree from
-the definition and adds one. It is written in another language and shares no code and no
-shortcut with the programs in `sequences/`, which merge states, use symmetries and pack
-numbers.
+all seven sequences are counted twice, by programs that share no code and no shortcut with
+the ones in `sequences/`, which merge states, use symmetries and pack numbers.
+
+For five of them, [`second/plain_count.c`](second/plain_count.c) lists the objects one at a
+time: it builds each composition, plane partition or tree from the definition and adds one.
+
+A337114 and A347414 ask which partitions are the orbit sizes of a tree or of a forest, and
+listing every tree with 36 vertices is out of reach. The first programs build the set of
+these partitions. [`second/orbit_series.py`](second/orbit_series.py) never does: with a power
+series it works out exactly how many trees have each partition, and counts the partitions
+where that number is not zero. Added up over all partitions, its numbers have to be the
+known numbers of trees, 6,226,306,037,178 for 36 vertices.
 
 ```
 cc -O2 -o plain_count second/plain_count.c
 python second/compare.py ./plain_count
 ```
 
-It gives the same value for all 98 new terms of A319381, A323586, A325555, A325556 and
-A353403, in about a minute and a half, and CI runs it on every push. The other 25 new
-terms, those of A337114 and A347414, still rest on one program each: listing every tree
-with 36 vertices is out of reach.
+All 123 new terms come out the same, 98 of them one at a time and 25 with the
+power series, in half a minute on a GitHub runner. CI runs it on every push.
 
 ## Confirming the published record
 
@@ -144,16 +149,26 @@ b-file pasted a line off, a submission assembled from an older run -- each puts
 a wrong value into the OEIS under a human author's name, and leaves this
 repository passing its own gate.
 
-`oeisheadroom verify --live` fetches each entry's b-file and its DATA field and
-compares them against the frozen baseline plus the terms the gate just
-recomputed. The b-file, because an extension longer than the DATA field is
-published there, so a check of DATA alone would confirm the head of it and
-never see the rest; and because only the b-file states its indices, which can
-be wrong on their own. Where the OEIS synthesized the b-file from the entry, it
-*is* the DATA field with indices added and checks both; only an uploaded b-file
-needs the DATA field fetched separately, and then both have to pass. That
-matters in practice: the OEIS search endpoint answers automated clients with a
-bot challenge (HTTP 403 from GitHub's runners), while b-files are served.
+`oeisheadroom verify --live` reads each entry and compares its offset and its
+DATA field against the frozen baseline plus the terms the gate just recomputed.
+It does not ask the website, whose robots.txt keeps programs out of its search.
+It reads the official export of the OEIS on GitHub,
+[oeis/oeisdata](https://github.com/oeis/oeisdata), which is pushed about once a
+day: **a change on the website can take a day to show here.** The export has
+stood still for longer: 133 hours is the longest gap in its 1,378 commits from
+February 2023 to December 2026. An old export still shows terms that the OEIS
+has taken out, so its date is read as well, and **the run fails when it is more
+than seven days old**: room for such a pause, and the time between two runs.
+
+If somebody uploaded a b-file (none of the seven has one today), that is fetched
+as well and both have to pass, because an extension longer than the DATA field is
+published there, and because a b-file states its indices, which can be wrong on
+their own.
+
+[`accepted.json`](accepted.json) says how many new terms of each sequence the
+OEIS has accepted, all 123. When fewer are confirmed, the run fails: an entry
+that lost its new terms looks exactly like one that never got them.
+
 Every way this can disagree gets its own verdict, because a check that reports
 "not approved yet" and "the published value disagrees with mine" as the same
 yellow warning trains its reader to ignore both:
@@ -163,11 +178,13 @@ yellow warning trains its reader to ignore both:
 | `CONFIRMED` | OEIS carries some or all of these terms, every one equal |
 | `AHEAD` | all of them, and more past them: somebody extended further |
 | `PENDING` | still only the baseline, nothing from here is live yet |
+| `MISSING` | fewer of these terms are confirmed than the OEIS accepted |
 | `MISMATCH` | OEIS and this repository disagree on a term past the baseline |
 | `REVISED` | OEIS changed a term, or the offset, the gate verified against |
 | `UNREACHABLE` | could not fetch or read -- not confirmed, which is not a pass |
+| `STALE` | the export itself is too old to say what the OEIS publishes today |
 
-The first three are fine; the last three exit non-zero. CI runs this weekly
+The first three are fine; the last five exit non-zero. CI runs this weekly
 rather than on every push: wiring a network check into the gate is how a gate
 stops running the day the network does.
 
@@ -187,9 +204,24 @@ Two things had to be got right here, and both were got wrong first. They are
 worth recording because each produced a confident, useless answer.
 
 **The search API cannot do this.** It caps pagination at `start=200`, so it will
-not enumerate a 19,113-result query however politely you ask. The bulk dumps
-(`names.gz`, `stripped.gz`) carry all 399,277 sequences and filter offline with
-complete coverage.
+not enumerate a 19,113-result query however politely you ask. The official export
+carries every entry, and a commit of it names the same entries for good. So a
+survey is made from one commit and stores its name. For `survey.json` that is
+[the commit of 2026-08-30](https://github.com/oeis/oeisdata/commit/5fa297149d8e7f69eb20a8d6ab59f0386ad375c3)
+with 398,784 entries, and anybody can make the file again from it, equal
+to the byte (about 200 MB, one to two minutes):
+
+```
+oeisheadroom survey --commit 5fa297149d8e7f69eb20a8d6ab59f0386ad375c3
+```
+
+CI does that every Monday. The list was first committed on that day, made from
+two files on oeis.org that change daily and were not kept. The commit gives the
+same 1,765 sequences. Only the total noted then is another one: 399,277,
+which is 493 more. One of the two files also lists numbers that are reserved for
+an author and have no terms yet. On 30 December 2026 it had 643 names more than
+the export of that day, all of this kind. That is most likely the difference in
+August as well, but it is not shown.
 
 **Few terms means HARD, not neglected -- unless the terms are also small.** The
 first filter keyed on term count alone and returned Dedekind numbers, posets and
@@ -215,9 +247,9 @@ A337114 a(25)-a(36), on 2 September 2026). The OEIS entries are the record;
 this repository is the evidence behind them.
 
 A verified extension is a claim about *a program agreeing with the OEIS on every
-value the OEIS states, and continuing*. It is not a proof. For 98 of the 123
-terms a second, independent program agrees; for the other 25 there is one
-program and no more.
+value the OEIS states, and continuing*. It is not a proof. For all 123
+terms a second, independent program agrees; two programs can still share a
+misreading of the definition.
 
 Where an implementation failed to reproduce the published terms, that is
 reported as a failure in the table above rather than removed. A repository whose
@@ -227,13 +259,14 @@ premise is that green results need checking should show its own red ones.
 
 | path | purpose |
 |---|---|
-| `oeisheadroom/survey.py` | the filter over all 399,277 sequences |
+| `oeisheadroom/survey.py` | the filter over every entry of the OEIS |
 | `oeisheadroom/verify.py` | the gate: reproduce, then extend |
 | `oeisheadroom/__main__.py` | CLI |
 | `sequences/aNNNNNN.py` | one independent implementation per sequence |
-| `second/` | a plain second program for five of the sequences, and the comparison |
+| `second/` | a second program for every sequence, and the comparison |
 | `published.json` | what OEIS published, with the date it was fetched |
-| `survey.json` | the 1,765 sequences with headroom |
+| `accepted.json` | how many new terms the OEIS has accepted |
+| `survey.json` | the 1,765 sequences with headroom, and the commit they were found in |
 | `tests/` | the gate's own tests, mostly cases it must refuse |
 | `PRINCIPLES.md` | what this promises, how it is built, and what could be wrong unnoticed |
 

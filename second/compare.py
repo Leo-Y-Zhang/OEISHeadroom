@@ -1,11 +1,13 @@
-"""Compare the second program with every number this repository states.
+"""Compare a second program with every number this repository states.
 
     cc -O2 -o plain_count second/plain_count.c
     python second/compare.py ./plain_count
 
-`plain_count` lists the objects of five sequences one at a time. The numbers it has to
-print are the baseline in published.json and the new terms in README.md, which CI holds
-to the output of the programs in sequences/. Exit status 0 only if all of them are equal.
+`plain_count` lists the objects of five sequences one at a time. Listing every tree with 36
+vertices is out of reach, so `orbit_series.py` counts those of the other two sequences with a
+power series. The numbers they have to print are the baseline in published.json and the new
+terms in README.md, which CI holds to the output of the programs in sequences/. Exit status 0
+only if all of them are equal.
 """
 import json
 import pathlib
@@ -14,9 +16,8 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-# The other two, A337114 and A347414, count orbits of trees and forests. Listing trees with
-# 36 vertices one at a time is out of reach, so they still rest on one program each.
-COVERED = {"A319381": 1, "A323586": 0, "A325555": 1, "A325556": 1, "A353403": 0}  # first n
+LISTED = {"A319381": 1, "A323586": 0, "A325555": 1, "A325556": 1, "A353403": 0}  # first n
+SERIES = {"A337114": 1, "A347414": 1}
 
 
 def stated_terms(sequence, first):
@@ -48,17 +49,20 @@ def differences(stated, printed):
 
 def main(program):
     confirmed, failed = 0, False
-    for sequence, first in COVERED.items():
+    series = [sys.executable, str(ROOT / "second" / "orbit_series.py")]
+    for sequence, first in (LISTED | SERIES).items():
         stated, new = stated_terms(sequence, first)
-        run = subprocess.run([program, sequence, str(max(stated))], capture_output=True, text=True)
+        command = [program] if sequence in LISTED else series
+        run = subprocess.run([*command, sequence, str(max(stated))], capture_output=True, text=True)
         wrong = differences(stated, run.stdout)
         if run.returncode or wrong:
             failed = True
             print(f"FAIL {sequence}: {run.stderr.strip()} {'; '.join(wrong)}")
         else:
             confirmed += new
-            print(f"ok   {sequence}: all {len(stated)} terms counted one at a time, {new} of them new")
-    print(f"{confirmed} new terms confirmed by the second program")
+            how = "one at a time" if sequence in LISTED else "with a power series"
+            print(f"ok   {sequence}: all {len(stated)} terms counted {how}, {new} of them new")
+    print(f"{confirmed} new terms confirmed by a second program")
     return 1 if failed else 0
 
 

@@ -43,20 +43,3 @@ def test_bfile_round_trip_and_single_value_or_row_corruptions(offset):
         result = verify.confirm_bfile("A000001", offset, [2, 3, 5], [7], damaged)
         assert not result.ok
         assert result.status == "REVISED"
-
-
-def test_ordinary_comment_cannot_make_an_uploaded_bfile_stand_in_for_data():
-    result = verify.Result("A000001", True, "ok", new_terms=[7], offset=0)
-    body = "# uploaded table\n0 2\n1 3\n2 5\n3 7\n"
-    calls = []
-
-    def fetch(sid):
-        calls.append(sid)
-        return [2, 3, 5, 99]
-
-    results = verify.confirm_live([result], {"A000001": {"data": [2, 3, 5]}},
-                                  fetch=fetch, fetch_b=lambda _: body, pause=0)
-    assert calls == ["A000001"]
-    assert len(results) == 1
-    assert not results[0].ok
-    assert results[0].status == "MISMATCH"

@@ -27,13 +27,6 @@ TEMPLATE = os.path.join(ROOT, "README.template.md")
 OUT = os.path.join(ROOT, "README.md")
 
 
-def load_names() -> dict[str, str]:
-    if not os.path.exists(SURVEY):
-        return {}
-    with open(SURVEY, encoding="utf-8") as fh:
-        return {r["id"]: r["name"] for r in json.load(fh)}
-
-
 def results_table(results, names) -> str:
     rows = ["| sequence | published | new | total | what it counts |",
             "|---|---:|---:|---:|---|"]
@@ -73,14 +66,12 @@ def main() -> int:
     with open(SNAPSHOT, encoding="utf-8") as fh:
         snap_doc = json.load(fh)
     results = check_all(SEQ_DIR, SNAPSHOT)
-    names = load_names()
+    with open(SURVEY, encoding="utf-8") as fh:
+        survey = json.load(fh)
+    names = {r["id"]: r["name"] for r in survey["found"]}
 
     passed = [r for r in results if r.ok]
     extended = [r for r in passed if r.n_new]
-    n_survey = 0
-    if os.path.exists(SURVEY):
-        with open(SURVEY, encoding="utf-8") as fh:
-            n_survey = len(json.load(fh))
 
     fields = {
         "RESULTS_TABLE": results_table(results, names),
@@ -90,7 +81,11 @@ def main() -> int:
         "N_EXTENDED": str(len(extended)),
         "N_NEW_TERMS": str(sum(r.n_new for r in passed)),
         "N_PUBLISHED_CHECKED": str(sum(r.n_published for r in passed)),
-        "N_SURVEY": f"{n_survey:,}",
+        "N_SURVEY": f"{len(survey['found']):,}",
+        "N_SEQUENCES": f"{survey['n_sequences']:,}",
+        "N_MORE": f"{survey['n_more']:,}",
+        "SURVEY_COMMIT": survey["commit"],
+        "SURVEY_DATE": survey["date"][:10],
         "SNAPSHOT_DATE": snap_doc["fetched_utc"][:10],
     }
 

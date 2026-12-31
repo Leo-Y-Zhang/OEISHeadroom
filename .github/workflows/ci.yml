@@ -83,8 +83,9 @@ jobs:
 
   second-program:
     # The gate cannot see a mistake that begins past the published terms. This
-    # counts five of the seven sequences again to their full length, by listing
-    # every object, in a program that shares nothing with the first.
+    # counts all seven sequences again to their full length, in programs that
+    # share nothing with the first: five by listing every object, the two about
+    # orbits of trees with a power series.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -94,7 +95,7 @@ jobs:
           python-version: "3.13"
       - name: Build
         run: cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/plain_count" second/plain_count.c
-      - name: Every object, one at a time
+      - name: Every new term, a second time
         run: python second/compare.py "$RUNNER_TEMP/plain_count"
 
   confirm:
@@ -105,8 +106,10 @@ jobs:
     # against the frozen pre-submission baseline and asks whether the code is
     # right. This asks whether the published record is right -- whether an
     # editor's trim, a b-file pasted a line off, or a submission built from a
-    # stale run put a value into the OEIS that disagrees with the verified one.
-    # Nothing inside this repository can notice that.
+    # stale run put a value into the OEIS that disagrees with the verified one,
+    # and whether every accepted term is still there. Nothing inside this
+    # repository can notice that. It reads the OEIS's official export on GitHub,
+    # which may be a day behind the website, and fails when it is over a week old.
     #
     # It is deliberately not part of `test`: a network check wired into the
     # gate makes the gate stop running the day the network does. And it is
@@ -127,3 +130,9 @@ jobs:
           python -m pip install -e .
       - name: Confirm the published record against the verified terms
         run: oeisheadroom verify --live
+      - name: The survey, made again from its commit
+        # The list is worth as much as the way back to what it was made from.
+        # This one leads through the history of a repository of the OEIS.
+        run: |
+          oeisheadroom survey --commit "$(jq -r .commit survey.json)"
+          git diff --exit-code survey.json

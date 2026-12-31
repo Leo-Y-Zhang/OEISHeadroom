@@ -1,4 +1,8 @@
-[
+{"commit": "5fa297149d8e7f69eb20a8d6ab59f0386ad375c3",
+"date": "2026-08-30T03:00:56-04:00",
+"n_sequences": 398784,
+"n_more": 26751,
+"found": [
  {
   "id": "A319381",
   "name": "Number of plane trees with n nodes where the sequence of branches directly under any given node is a membership-chain.",
@@ -14119,4 +14123,4 @@
   "last": 9264356481220,
   "growth": 8.27
  }
-]
+]}

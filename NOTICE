@@ -5,7 +5,8 @@ Licensed under the Apache License, Version 2.0. See LICENSE.
 
 Not covered: material from the On-Line Encyclopedia of Integer Sequences
 (sequence names and published terms in `survey.json`, `published.json`, the
-PUBLISHED lists in `sequences/`, the README and the tests).
+PUBLISHED lists in `sequences/`, the README and the tests, and the whole entry
+in `tests/fixtures/A337114.seq`, whose authors it names).
 It is (c) The OEIS Foundation Inc. and its contributors, licensed CC BY-SA 4.0
 <https://creativecommons.org/licenses/by-sa/4.0/>, and is used here under those
 terms.

@@ -24,6 +24,11 @@ The original tests killed 13 mutants and the gate killed another 15. “After”
 adds the new pytest tests: pytest alone killed all 53. There were no syntax-error
 mutants or timeouts counted as kills.
 
+The table is the run of 29 October 2026. Mutants V10, S06 and S07 changed code that is gone
+since 31 December 2026 (a function for b-files made by the OEIS, and the reading of the two
+files the survey was made from). S08, S09, V17, C07 and C08 are new, so the runner now has
+55, and on 31 December 2026 pytest alone killed all of them.
+
 | Module | Mutants tried | Killed before | Killed after |
 |---|---:|---:|---:|
 | `oeisheadroom/verify.py` | 16 | 13 | 16 |
@@ -53,7 +58,7 @@ Each new test file kills previously surviving mutants:
 |---|---|
 | `test_cli_integrity.py` | C02: disable `if live_failed` in `cmd_verify`, accepting a live mismatch; C04: disable `have != text` in `cmd_bfile`, accepting corrupt exports; C06: omit newly computed terms from exports. |
 | `test_verifier_boundaries.py` | V15: discard the per-sequence target lookup in `check_all`; V16: compare only `live[:n - 1]` with `baseline[:-1]` in `confirm_one`, accepting a changed last baseline value or a file one row short. |
-| `test_survey_boundaries.py` | S01: change the inclusive minimum term-count comparison to strict; S04: change `growth > MAX_GROWTH` to `>=`, rejecting the valid limit; S07: negate the ID join condition in `load`. |
+| `test_survey_boundaries.py` | S01: change the inclusive minimum term-count comparison to strict; S04: change `growth > MAX_GROWTH` to `>=`, rejecting the valid limit; S08: accept an archive that was cut off. |
 | `test_sequence_logic.py` | T03: subtract rather than add the last polynomial coefficient correction in `a319381.terms`; N04: forget used prefix differences in `a325555._run_seeds`; R03: skip the first assigned task in `a353403._count_slice`. |
 
 The T03 error only changes the last computed term, which lies beyond the frozen

@@ -33,7 +33,6 @@ MUTATIONS = [
     ("V07", "oeisheadroom/verify.py", "if len(extra) <= len(contributed):", "if len(extra) < len(contributed):"),
     ("V08", "oeisheadroom/verify.py", "if len(fields) != 2:", "if len(fields) < 2:"),
     ("V09", "oeisheadroom/verify.py", "if n != offset + i:", "if False:"),
-    ("V10", "oeisheadroom/verify.py", 'line.startswith("#") and SYNTHESIZED in line', 'line.startswith("#") or SYNTHESIZED in line'),
     ("V11", "oeisheadroom/verify.py", "worst = min(bad,", "worst = max(bad,"),
     ("V12", "oeisheadroom/verify.py", 'if f.startswith("a") and f.endswith(".py"))\n    out = []', 'if f.startswith("a") or f.endswith(".py"))\n    out = []'),
     ("V13", "oeisheadroom/verify.py", "got[len(published):], elapsed, offset", "got[len(published) - 1:], elapsed, offset"),
@@ -51,8 +50,11 @@ MUTATIONS = [
     ("S03", "oeisheadroom/survey.py", "MIN_LAST <= last < MAX_LAST", "MIN_LAST < last < MAX_LAST"),
     ("S04", "oeisheadroom/survey.py", "if growth > MAX_GROWTH:", "if growth >= MAX_GROWTH:"),
     ("S05", "oeisheadroom/survey.py", "last != max(terms) or", "False or"),
-    ("S06", "oeisheadroom/survey.py", 'data.strip().strip(",")', 'data.strip()'),
-    ("S07", "oeisheadroom/survey.py", "if aid in seqs:", "if aid not in seqs:"),
+    ("S08", "oeisheadroom/survey.py", "if not (commit and date):", "if not commit:"),
+    ("S09", "oeisheadroom/survey.py", '",".join(fields["%K"]).split(",")', '",".join(fields["%K"])'),
+    ("V17", "oeisheadroom/verify.py", "if abs(age) > EXPORT_MAX_AGE:", "if age > 2 * EXPORT_MAX_AGE:"),
+    ("C07", "oeisheadroom/__main__.py", "            live.insert(0, confirm_export())\n", ""),
+    ("C08", "oeisheadroom/__main__.py", "    if not export.ok:\n", "    if False:\n"),
     ("T01", "sequences/a319381.py", "if N == 1:", "if N == 0:"),
     ("T02", "sequences/a319381.py", "if s2 < M:", "if s2 < M - 1:"),
     ("T03", "sequences/a319381.py", "& COEFF) + out[-1]", "& COEFF) - out[-1]"),
@@ -147,10 +149,11 @@ def main():
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="mutation-", dir=scratch) as tmp:
         work = Path(tmp)
-        for directory in ("oeisheadroom", "sequences", "tests"):
+        for directory in ("oeisheadroom", "sequences", "second", "tests"):
             shutil.copytree(root / directory, work / directory,
                             ignore=shutil.ignore_patterns("__pycache__", "mutation_*.json"))
-        shutil.copyfile(root / "published.json", work / "published.json")
+        for name in ("published.json", "accepted.json", "survey.json", "README.md", "make_readme.py"):
+            shutil.copyfile(root / name, work / name)
         gate = [sys.executable, "-B", "-c", GATE, str(cache)]
         tests = ([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"]
                  if args.phase == "before" else [sys.executable, "-B", "-m", "pytest", "-q"])

@@ -192,6 +192,37 @@ def test_orbit_partition_algorithms_against_actual_small_forests_and_trees():
     assert a347414.terms(0) == a337114.terms(0) == []
 
 
+def test_the_power_series_counts_the_trees_of_every_single_partition():
+    """Not only how many partitions occur: how many forests and trees each of them has."""
+    series = load_module(str(SEQUENCES.parent / "second" / "orbit_series.py"))
+
+    def shape(tree):
+        """The same for two drawings of one tree without a root: the least of its rootings."""
+        edges = [[]]
+
+        def build(children, vertex):
+            for child in children:
+                edges[vertex].append(len(edges))
+                edges.append([vertex])
+                build(child, len(edges) - 1)
+
+        def code(vertex, parent):
+            return tuple(sorted(code(w, vertex) for w in edges[vertex] if w != parent))
+
+        build(tree, 0)
+        return min(code(vertex, None) for vertex in range(len(edges)))
+
+    def by_partition(counted):
+        return {tuple(series.variables(monomial)): c for monomial, c in counted.items()}
+
+    trees, forests = series.rooted(9)
+    for n in range(1, 10):
+        assert by_partition(forests[n]) == Counter(forest_orbits(f) for f in rooted_forests(n))
+        different = {shape(tree): tree for tree in rooted_forests(n - 1)}
+        assert (by_partition(series.unrooted(trees, n))
+                == Counter(unrooted_orbits(tree) for tree in different.values()))
+
+
 def test_orbit_partition_encoding_scales_parts_without_losing_multiplicity():
     bits = 4
     # Three singleton orbits and two orbits of size 5; digits contain multiplicities.

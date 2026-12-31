@@ -116,6 +116,25 @@ Three properties of the gate are deliberate:
 - **CI proves the gate goes red.** It corrupts one computed term and requires
   the same command to reject it. A gate never observed failing is decoration.
 
+## The second program
+
+Agreement with the published terms says little about a mistake that begins further out. So
+five of the seven sequences are counted twice. [`second/plain_count.c`](second/plain_count.c)
+lists the objects one at a time: it builds each composition, plane partition or tree from
+the definition and adds one. It is written in another language and shares no code and no
+shortcut with the programs in `sequences/`, which merge states, use symmetries and pack
+numbers.
+
+```
+cc -O2 -o plain_count second/plain_count.c
+python second/compare.py ./plain_count
+```
+
+It gives the same value for all 98 new terms of A319381, A323586, A325555, A325556 and
+A353403, in about a minute and a half, and CI runs it on every push. The other 25 new
+terms, those of A337114 and A347414, still rest on one program each: listing every tree
+with 36 vertices is out of reach.
+
 ## Confirming the published record
 
 The gate asks whether this repository is right. Since the extensions were
@@ -196,9 +215,9 @@ A337114 a(25)-a(36), on 2 September 2026). The OEIS entries are the record;
 this repository is the evidence behind them.
 
 A verified extension is a claim about *a program agreeing with the OEIS on every
-value the OEIS states, and continuing*. It is not a proof. An independent
-implementation would be better evidence, and for anything that matters, two
-would be better than one.
+value the OEIS states, and continuing*. It is not a proof. For 98 of the 123
+terms a second, independent program agrees; for the other 25 there is one
+program and no more.
 
 Where an implementation failed to reproduce the published terms, that is
 reported as a failure in the table above rather than removed. A repository whose
@@ -212,6 +231,7 @@ premise is that green results need checking should show its own red ones.
 | `oeisheadroom/verify.py` | the gate: reproduce, then extend |
 | `oeisheadroom/__main__.py` | CLI |
 | `sequences/aNNNNNN.py` | one independent implementation per sequence |
+| `second/` | a plain second program for five of the sequences, and the comparison |
 | `published.json` | what OEIS published, with the date it was fetched |
 | `survey.json` | the 1,765 sequences with headroom |
 | `tests/` | the gate's own tests, mostly cases it must refuse |

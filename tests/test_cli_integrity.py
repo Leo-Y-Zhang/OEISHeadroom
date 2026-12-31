@@ -59,6 +59,16 @@ def test_gate_rejects_changed_value_and_wrong_counts(project, values, capsys):
     assert "1 FAILED" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("name", ["published.json", "./published.json", "sequences/../published.json"])
+def test_the_frozen_baseline_is_refused_under_any_name(project, monkeypatch, name):
+    _, snapshot, _ = project
+    before = snapshot.read_bytes()
+    monkeypatch.chdir(snapshot.parent)
+    monkeypatch.setattr(verify, "snapshot", lambda *_: pytest.fail("the OEIS was asked"))
+    assert cli.main(["snapshot", "--out", name]) == 2
+    assert snapshot.read_bytes() == before
+
+
 def test_gate_rejects_removed_snapshot_value(project):
     _, snapshot, _ = project
     snapshot.write_text(json.dumps({"sequences": {"A000001": {"data": BASE[:-1]}}}))

@@ -81,6 +81,22 @@ jobs:
           python -c "import pathlib; d=pathlib.Path('sequences'); b=sorted(d.glob('a*.py.bak'))[0]; t=b.with_suffix(''); t.write_text(b.read_text(encoding='utf-8'), encoding='utf-8'); b.unlink()"
           oeisheadroom verify
 
+  second-program:
+    # The gate cannot see a mistake that begins past the published terms. This
+    # counts five of the seven sequences again to their full length, by listing
+    # every object, in a program that shares nothing with the first.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Build
+        run: cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/plain_count" second/plain_count.c
+      - name: Every object, one at a time
+        run: python second/compare.py "$RUNNER_TEMP/plain_count"
+
   confirm:
     # Does the OEIS publish what this repository computed?
     #

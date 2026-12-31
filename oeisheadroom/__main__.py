@@ -137,7 +137,9 @@ def cmd_snapshot(args) -> int:
     # repository partly supplied. So the destructive default is off. The
     # refusal comes before the fetch, so a mistyped command costs nothing and
     # touches neither the file nor oeis.org.
-    if out == SNAPSHOT and os.path.exists(SNAPSHOT) and not args.force:
+    # samefile, because `--out published.json` names the same file in another way
+    if (os.path.exists(SNAPSHOT) and os.path.exists(out)
+            and os.path.samefile(out, SNAPSHOT) and not args.force):
         with open(SNAPSHOT, encoding="utf-8") as fh:
             when = json.load(fh).get("fetched_utc", "?")[:10]
         print(f"refusing to overwrite the frozen baseline (published.json, "

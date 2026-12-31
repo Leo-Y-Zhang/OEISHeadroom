@@ -109,7 +109,7 @@ jobs:
     # stale run put a value into the OEIS that disagrees with the verified one,
     # and whether every accepted term is still there. Nothing inside this
     # repository can notice that. It reads the OEIS's official export on GitHub,
-    # which may be a day behind the website.
+    # which may be a day behind the website, and fails when it is over a week old.
     #
     # It is deliberately not part of `test`: a network check wired into the
     # gate makes the gate stop running the day the network does. And it is
@@ -130,3 +130,9 @@ jobs:
           python -m pip install -e .
       - name: Confirm the published record against the verified terms
         run: oeisheadroom verify --live
+      - name: The survey, made again from its commit
+        # The list is worth as much as the way back to what it was made from.
+        # This one leads through the history of a repository of the OEIS.
+        run: |
+          oeisheadroom survey --commit "$(jq -r .commit survey.json)"
+          git diff --exit-code survey.json

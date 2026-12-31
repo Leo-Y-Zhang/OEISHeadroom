@@ -1,20 +1,20 @@
 """OEISHeadroom CLI.
 
-  oeisheadroom survey [--limit N] [--out FILE]
+  oeisheadroom survey [--commit SHA] [--limit N] [--out FILE]
       Filter every OEIS sequence for ones with computational headroom
       left: counting problems that stopped early because a brute force ran out
-      of patience rather than because the problem is hard. Downloads the bulk
-      dumps once (~40 MB) and caches them. Their dates and SHA-256 are stored
-      with the list.
+      of patience rather than because the problem is hard. Reads one commit of
+      the OEIS's official export (about 200 MB), the newest or the one given,
+      and stores its name with the list. The same commit gives the same list.
 
   oeisheadroom verify [--live]
       THE GATE. For each attacked sequence, check the implementation reproduces
       every term OEIS already publishes, then report what lies past them. Exits
       non-zero if any sequence fails. --live additionally reads the entries in
       the OEIS's official export (github.com/oeis/oeisdata, about a day behind
-      the website) and confirms that they hold the frozen baseline plus the
-      terms just computed, all that were ever accepted -- a check on the
-      published record, not on this repository.
+      the website, refused when older than seven days) and confirms that they
+      hold the frozen baseline plus the terms just computed, all that were ever
+      accepted -- a check on the published record, not on this repository.
 
   oeisheadroom bfile [--outdir DIR] [--check]
       Render an OEIS b-file ("n a(n)" per line) for every sequence that passes
@@ -41,11 +41,11 @@ import argparse
 import json
 import os
 import sys
+import tarfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SEQ_DIR = os.path.join(ROOT, "sequences")
 SNAPSHOT = os.path.join(ROOT, "published.json")
-CACHE = os.path.join(ROOT, ".oeis-cache")
 SURVEY_OUT = os.path.join(ROOT, "survey.json")
 ACCEPTED = os.path.join(ROOT, "accepted.json")
 BFILE_DIR = os.path.join(ROOT, "bfiles")
@@ -53,12 +53,15 @@ BFILE_DIR = os.path.join(ROOT, "bfiles")
 
 def cmd_survey(args) -> int:
     from .survey import survey, write
-    print("downloading OEIS bulk dumps (cached after the first run)...")
-    doc = survey(CACHE)
+    print("reading the official export of the OEIS (about 200 MB)...")
+    try:
+        doc = survey(args.commit)
+    except tarfile.ReadError as exc:
+        print(f"no survey: {exc}", file=sys.stderr)
+        return 1
     rows = doc["found"]
     write(doc, args.out or SURVEY_OUT)
-    for name, source in doc["sources"].items():
-        print(f"  {name} of {source['last_modified']}, SHA-256 {source['sha256']}")
+    print(f"  commit {doc['commit']}, made {doc['date']}")
     print(f"\n{len(rows):,} of {doc['n_sequences']:,} sequences have headroom by these "
           f"criteria\n")
     print(f"  {'id':<9} {'terms':>5} {'last':>13} {'growth':>7}  name")
@@ -81,7 +84,7 @@ def cmd_verify(args) -> int:
 
     live_failed = False
     if args.live:
-        from .verify import confirm_live
+        from .verify import confirm_export, confirm_live
 
         print("confirming the published record against the frozen baseline "
               "plus what was just computed...\n")
@@ -93,6 +96,7 @@ def cmd_verify(args) -> int:
         if not live:
             print("  nothing to confirm: no sequence passed the gate\n")
         else:
+            live.insert(0, confirm_export())
             w = max(len(x.seq_id) for x in live)
             for x in live:
                 print(f"  {x.seq_id:<{w}}  {x.status:<11} {x.detail}")
@@ -107,7 +111,7 @@ def cmd_verify(args) -> int:
                 # under the author's name, or is in this repository; MISSING, that
                 # an editor took a term out again. Either way a human has to look,
                 # and a green run would bury it.
-                print(f"  {len(bad)} sequence(s) NOT confirmed: "
+                print("  NOT confirmed: "
                       + ", ".join(f"{x.seq_id} {x.status}" for x in bad))
                 live_failed = True
             print()
@@ -138,7 +142,7 @@ def cmd_verify(args) -> int:
 
 
 def cmd_snapshot(args) -> int:
-    from .verify import snapshot
+    from .verify import confirm_export, snapshot
 
     out = args.out or SNAPSHOT
     # The baseline is load-bearing, and overwriting it does not look like
@@ -165,6 +169,11 @@ def cmd_snapshot(args) -> int:
               f"the gate's premise first",
               file=sys.stderr)
         return 2
+    export = confirm_export()
+    if not export.ok:
+        # The file says when it was fetched, and is read as what the OEIS said then.
+        print(f"no snapshot: export {export.status}, {export.detail}", file=sys.stderr)
+        return 1
     doc = snapshot(SEQ_DIR, out)
     n = len(doc["sequences"])
     print(f"snapshotted {n} sequence(s) at {doc['fetched_utc']} -> {out}")
@@ -267,6 +276,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command")
 
     s = sub.add_parser("survey", help="find sequences with headroom left")
+    s.add_argument("--commit", default="main",
+                   help="commit of github.com/oeis/oeisdata to read (default: the newest)")
     s.add_argument("--limit", type=int, default=40)
     s.add_argument("--out")
     s.set_defaults(func=cmd_survey)

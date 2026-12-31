@@ -1,8 +1,8 @@
 """Find OEIS sequences with computational headroom left in them.
 
 The OEIS marks sequences whose author wants more terms with the keyword `more`.
-There were 26,751 of them in August 2026. Almost all are unattackable: probable-prime searches
-owned by specialists with optimised software, or famous problems that have had
+There were 26,751 of them on 30 August 2026. Almost all are unattackable: probable-prime
+searches owned by specialists with optimised software, or famous problems that have had
 supercomputers pointed at them for decades. This module finds the residue -
 sequences that stopped early because somebody's brute force ran out of patience,
 not because the problem is hard.
@@ -10,9 +10,10 @@ not because the problem is hard.
 Two things had to be got right, and both were got wrong first.
 
 **The search API cannot do this.** It caps pagination at start=200, so it will
-not enumerate a 19,113-result query however politely you ask. The bulk dumps
-(names.gz, stripped.gz) carry every sequence and can be filtered offline
-with complete coverage and no rate limit.
+not enumerate a 19,113-result query however politely you ask. The OEIS's own
+export on GitHub carries every entry, and a commit of it names the same entries
+for good. So a survey is made from one commit, says which, and can be repeated
+to the byte.
 
 **Few terms means HARD, not neglected - unless the terms are also small.** A
 first pass keyed on term count alone and returned Dedekind numbers, posets and
@@ -31,18 +32,17 @@ cosmetic preference.
 """
 from __future__ import annotations
 
-import gzip
-import hashlib
 import json
-import os
 import re
 import subprocess
-import time
+import tarfile
+from typing import BinaryIO
 
 from . import USER_AGENT
+from .verify import read_fields
 
-BULK = {"names": "https://oeis.org/names.gz",
-        "stripped": "https://oeis.org/stripped.gz"}
+# The export of verify.py, all of it: add a commit, or `main` for the newest. About 200 MB.
+ARCHIVE = "https://codeload.github.com/oeis/oeisdata/tar.gz/"
 
 # Language marking a counting problem with a finite, checkable answer.
 ENUMERATIVE = re.compile(r"\bnumber of\b|\bnumber\s+of\s+ways\b|\benumerat", re.I)
@@ -70,68 +70,6 @@ EXCLUDE = re.compile(
 MIN_TERMS, MAX_TERMS = 8, 25
 MIN_LAST, MAX_LAST = 1_000, 10 ** 13
 MAX_GROWTH = 12.0
-
-
-def download(cache_dir: str) -> dict[str, str]:
-    """Fetch the OEIS bulk dumps, once. Roughly 40 MB the first time."""
-    os.makedirs(cache_dir, exist_ok=True)
-    paths = {}
-    for name, url in BULK.items():
-        path = os.path.join(cache_dir, f"{name}.gz")
-        if not os.path.exists(path) or os.path.getsize(path) < 1_000_000:
-            # Download beside the cache and move into place only once curl has
-            # finished. A dump over the size floor is trusted on sight, so one
-            # cut short by the timeout, a dropped connection or Ctrl-C would
-            # sit in the cache and fail every later run inside gzip. And -f, so
-            # an HTTP error is a failed download rather than an error page
-            # saved under the dump's name.
-            part = path + ".part"
-            try:
-                subprocess.run(["curl", "-sfL", "-A", USER_AGENT, url, "-o", part],
-                               check=True, timeout=900)
-                os.replace(part, path)
-                time.sleep(10)       # what robots.txt of oeis.org asks between requests
-            finally:
-                if os.path.exists(part):
-                    os.remove(part)
-        paths[name] = path
-    return paths
-
-
-def identify(path: str) -> dict[str, str]:
-    """Which file this was: the date the OEIS wrote into it, and its SHA-256.
-
-    The OEIS replaces both dumps every day under the same name, so without
-    these nobody can say later what a survey was made from.
-    """
-    with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            if not line.startswith("#"):
-                break
-            _, found, date = line.partition("Last Modified:")
-            if found:
-                with open(path, "rb") as raw:
-                    return {"last_modified": date.strip(),
-                            "sha256": hashlib.file_digest(raw, "sha256").hexdigest()}
-    raise ValueError(f"{os.path.basename(path)} does not say when it was made")
-
-
-def load(paths: dict[str, str]) -> dict[str, dict]:
-    seqs: dict[str, dict] = {}
-    # errors="replace" is deliberate: a handful of names carry non-UTF-8 bytes,
-    # and a name that renders imperfectly is not a reason to drop a sequence.
-    with gzip.open(paths["names"], "rt", encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            if line.startswith("A"):
-                aid, _, name = line.rstrip("\n").partition(" ")
-                seqs[aid] = {"id": aid, "name": name}
-    with gzip.open(paths["stripped"], "rt", encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            if line.startswith("A"):
-                aid, _, data = line.rstrip("\n").partition(" ")
-                if aid in seqs:
-                    seqs[aid]["data"] = data.strip().strip(",")
-    return seqs
 
 
 def assess(name: str, data: str) -> dict | None:
@@ -168,27 +106,55 @@ def assess(name: str, data: str) -> dict | None:
     return {"n_terms": len(terms), "last": last, "growth": round(growth, 2)}
 
 
-def survey(cache_dir: str) -> dict:
-    """The sequences with headroom, and what they were found in."""
-    paths = download(cache_dir)
-    seqs = load(paths)
-    out = []
-    for aid, rec in seqs.items():
-        verdict = assess(rec["name"], rec.get("data") or "")
-        if verdict:
-            out.append({"id": aid, "name": rec["name"],
-                        "data": rec["data"], **verdict})
+def scan(archive: BinaryIO) -> dict:
+    """The sequences with headroom in one commit of the export, given as its .tar.gz.
+
+    It is read as a stream and never unpacked. GitHub writes the commit into its
+    first header; time.txt, the time of the export, is its last file. An archive
+    without both is refused: tarfile takes one that was cut off between two files
+    for a whole one, and its survey would only be shorter.
+    """
+    date, n, n_more, out = None, 0, 0, []
+    with tarfile.open(fileobj=archive, mode="r|gz") as tar:
+        for member in tar:
+            tar.members = []             # it would remember all 700,000 files
+            path = member.name.partition("/")[2]
+            if path != "time.txt" and not re.fullmatch(r"seq/A\d+/A\d+\.seq", path):
+                continue
+            # errors="replace" is deliberate: a name that renders imperfectly is
+            # not a reason to drop a sequence.
+            text = tar.extractfile(member).read().decode("utf-8", "replace")
+            if path == "time.txt":
+                date = text.strip()
+                continue
+            aid = path[-11:-4]
+            fields = read_fields(aid, text)
+            n += 1
+            n_more += "more" in ",".join(fields["%K"]).split(",")
+            name = " ".join(fields["%N"])
+            data = "".join(fields["%S"] + fields["%T"] + fields["%U"])
+            verdict = assess(name, data)
+            if verdict:
+                out.append({"id": aid, "name": name, "data": data, **verdict})
+        commit = tar.pax_headers.get("comment")
+    if not (commit and date):
+        raise tarfile.ReadError("the archive is cut off or no export of the OEIS")
     # Headroom ranking: many published terms to validate an implementation
     # against, a small final value, and gentle growth all point the same way.
     out.sort(key=lambda k: (k["last"] / max(k["n_terms"], 1), k["growth"]))
-    return {"sources": {f"{name}.gz": identify(path) for name, path in paths.items()},
-            "n_sequences": len(seqs), "found": out}
+    return {"commit": commit, "date": date, "n_sequences": n, "n_more": n_more, "found": out}
+
+
+def survey(commit: str) -> dict:
+    """`scan` on one commit as GitHub sends it. tarfile.ReadError if it does not all arrive."""
+    with subprocess.Popen(["curl", "-sSfL", "-m", "1800", "-A", USER_AGENT, ARCHIVE + commit],
+                          stdout=subprocess.PIPE) as curl:
+        return scan(curl.stdout)
 
 
 def write(doc: dict, path: str) -> None:
     # One line for each field, so that a new survey differs from the last one
     # only where it is different.
+    lines = [f'"{key}": {json.dumps(value, indent=1)}' for key, value in doc.items()]
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(f'{{"sources": {json.dumps(doc["sources"])},\n'
-                 f'"n_sequences": {doc["n_sequences"]},\n'
-                 f'"found": {json.dumps(doc["found"], indent=1)}}}\n')
+        fh.write("{" + ",\n".join(lines) + "}\n")

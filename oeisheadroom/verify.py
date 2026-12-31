@@ -37,7 +37,9 @@ here. See confirm_one for the four ways that can go.
 """
 from __future__ import annotations
 
+import collections
 import dataclasses
+import datetime
 import importlib.machinery
 import importlib.util
 import json
@@ -49,7 +51,11 @@ import time
 from . import USER_AGENT
 
 # The OEIS Foundation's own export, (c) The OEIS Foundation Inc., CC BY-SA 4.0.
-EXPORT = "https://raw.githubusercontent.com/oeis/oeisdata/main/seq"
+EXPORT = "https://raw.githubusercontent.com/oeis/oeisdata/main"
+# It is pushed once a day, but not always: the longest gap between two of its 1,378 commits
+# from February 2023 to December 2026 is 133 hours. Seven days leave room for that, and are
+# the time between two of the Monday runs that depend on it.
+EXPORT_MAX_AGE = datetime.timedelta(days=7)
 OEIS_PAUSE = 10  # seconds between two requests to oeis.org, as its robots.txt asks
 
 
@@ -96,10 +102,10 @@ def fetch_entry(seq_id: str, timeout: int = 60) -> str | None:
     """One OEIS entry as text, from the official export. None on any failure.
 
     robots.txt of oeis.org keeps programs out of its search. The export on
-    GitHub holds every entry in the internal format and is pushed about once a
-    day, so an answer can be a day behind the website.
+    GitHub holds every entry in the internal format, as it was when the export
+    was made; `confirm_export` looks at when that was.
     """
-    body = _get(f"{EXPORT}/{seq_id[:4]}/{seq_id}.seq", timeout)
+    body = _get(f"{EXPORT}/seq/{seq_id[:4]}/{seq_id}.seq", timeout)
     return None if body is None else body.decode("utf-8", "replace")
 
 
@@ -110,24 +116,30 @@ class Entry:
     has_bfile: bool
 
 
+def read_fields(seq_id: str, text: str) -> dict[str, list[str]]:
+    """An entry in the internal format, "%X A000001 ..." on every line, by its tags."""
+    fields = collections.defaultdict(list)
+    for line in text.splitlines():
+        tag, _, rest = line.partition(" ")
+        number, _, content = rest.partition(" ")
+        if tag.startswith("%") and number == seq_id:
+            fields[tag].append(content.strip())
+    return fields
+
+
 def parse_entry(seq_id: str, text: str) -> Entry:
-    """Read an entry in the internal format: "%X A000001 ..." on every line.
+    """What is checked of an entry.
 
     The DATA field is on the lines %S, %T and %U, and each but the last ends
     with a comma, so an entry cut off between them is an error here, not a
     shorter list. ValueError for anything that is not this entry, whole.
     """
-    fields: dict[str, list[str]] = {}
-    for line in text.splitlines():
-        tag, _, rest = line.partition(" ")
-        number, _, content = rest.partition(" ")
-        if tag.startswith("%") and number == seq_id:
-            fields.setdefault(tag, []).append(content.strip())
-    data = "".join(sum((fields.get(tag, []) for tag in ("%S", "%T", "%U")), []))
-    if not data or "%O" not in fields:
+    fields = read_fields(seq_id, text)
+    data = "".join(fields["%S"] + fields["%T"] + fields["%U"])
+    if not data or not fields["%O"]:
         raise ValueError(f"no DATA and offset of {seq_id} in {text[:60]!r}")
     return Entry(int(fields["%O"][0].split(",")[0]), [int(x) for x in data.split(",")],
-                 any(f"/{seq_id}/b{seq_id[1:]}.txt" in link for link in fields.get("%H", [])))
+                 any(f"/{seq_id}/b{seq_id[1:]}.txt" in link for link in fields["%H"]))
 
 
 def fetch_published(seq_id: str) -> list[int] | None:
@@ -280,7 +292,7 @@ def snapshot(seq_dir: str, out_path: str) -> dict:
             seqs[sid] = {"data": data, "n_terms": len(data)}
         time.sleep(1)                         # be a polite client
     doc = {"fetched_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-           "source": f"{EXPORT}/<A000>/<A-number>.seq",
+           "source": f"{EXPORT}/seq/<A000>/<A-number>.seq",
            "sequences": seqs}
     if failed:
         doc["failed"] = failed
@@ -322,9 +334,13 @@ def snapshot(seq_dir: str, out_path: str) -> dict:
 #               re-reading by a human before anything here is a claim again.
 #   UNREACHABLE could not fetch or read. Default-deny: not confirmed is not
 #               confirmed.
+#
+# All of that is about the entries as the export has them, and an export that
+# stands still goes on showing terms that the OEIS has taken out. So the export
+# has a verdict of its own, by its date: CURRENT, or STALE, which fails the run.
 # --------------------------------------------------------------------------
 
-LIVE_OK = ("CONFIRMED", "AHEAD", "PENDING")
+LIVE_OK = ("CONFIRMED", "AHEAD", "PENDING", "CURRENT")
 
 # When the DATA field and the b-file both fail, the verdict reported is the one
 # a human most needs to act on.
@@ -498,6 +514,22 @@ def confirm_live(results: list[Result], snapshot: dict, accepted: dict[str, int]
         out.append(LiveResult(seq_id, "MISSING", f"the OEIS accepted {accepted[seq_id]} new "
                                                  f"terms, and no module computes them"))
     return out
+
+
+def confirm_export(now: datetime.datetime | None = None) -> LiveResult:
+    """Is the export young enough to say what the OEIS publishes today?"""
+    body = _get(f"{EXPORT}/time.txt", 60)
+    if body is None:
+        return LiveResult("export", "UNREACHABLE", "could not fetch its date")
+    made = body.decode("utf-8", "replace").strip()
+    try:
+        age = (now or datetime.datetime.now(datetime.UTC)) - datetime.datetime.fromisoformat(made)
+    except (ValueError, TypeError) as exc:             # TypeError: a time without a zone
+        return LiveResult("export", "UNREACHABLE", f"could not read its date: {exc}")
+    if abs(age) > EXPORT_MAX_AGE:                      # a date in the future would never expire
+        return LiveResult("export", "STALE", f"made {made}, not within {EXPORT_MAX_AGE.days} days "
+                                             f"of today: the entries can have changed since")
+    return LiveResult("export", "CURRENT", f"made {made}")
 
 
 def _confirm_entry(r: Result, baseline: list[int], ours: list[int], text: str | None,

@@ -11,9 +11,11 @@ reader to ignore it.
 from __future__ import annotations
 
 import contextlib
+import datetime
 import http.server
 import io
 import os
+import pathlib
 import shutil
 import subprocess
 import sys
@@ -28,6 +30,7 @@ from oeisheadroom.verify import (  # noqa: E402
     Result,
     bfile_text,
     confirm_bfile,
+    confirm_export,
     confirm_live,
     confirm_one,
     data_line,
@@ -356,13 +359,39 @@ class TestExport(unittest.TestCase):
         self.assertRegex(command[command.index("-A") + 1], r"^oeisheadroom/[\d.]+$")
 
     def test_no_program_here_uses_the_search_or_calls_itself_a_browser(self):
-        package = os.path.dirname(verify.__file__)
-        for name in sorted(f for f in os.listdir(package) if f.endswith(".py")):
-            with open(os.path.join(package, name), encoding="utf-8") as fh:
-                source = fh.read()
-            for forbidden in ("oeis.org/search", "oeis.org/draft", "oeis.org/edit",
-                              "oeis.org/history", "Mozilla"):
-                self.assertFalse(forbidden in source, f"{name}: {forbidden}")
+        root = pathlib.Path(__file__).resolve().parents[1]
+        programs = [path for pattern in ("*.py", "oeisheadroom/*", "second/*", "sequences/*",
+                                         ".github/workflows/*")
+                    for path in root.glob(pattern) if path.is_file()]
+        self.assertGreater(len(programs), 13)
+        for path in programs:
+            source = path.read_bytes()
+            for forbidden in (b"oeis.org/search", b"oeis.org/draft", b"oeis.org/edit",
+                              b"oeis.org/history", b"Mozilla"):
+                self.assertFalse(forbidden in source, f"{path.name}: {forbidden}")
+
+    def test_an_export_that_stands_still_does_not_count_as_today(self):
+        """Terms that were taken out are still in an old export."""
+        made = "2026-05-27T03:00:21-04:00"          # 07:00:21 UTC
+        for now, status in (("2026-05-27T07:05:00", "CURRENT"),
+                            ("2026-06-01T14:26:00", "CURRENT"),    # it stood still for 127 hours
+                            ("2026-06-03T07:00:21", "CURRENT"),
+                            ("2026-06-03T07:00:22", "STALE"),
+                            ("2026-10-01T00:00:00", "STALE"),
+                            ("2026-05-20T07:00:20", "STALE")):     # from the future
+            with self.subTest(now=now), served(made.encode() + b"\n") as run:
+                got = confirm_export(datetime.datetime.fromisoformat(now + "+00:00"))
+                self.assertEqual(got.status, status)
+                self.assertEqual(got.ok, status == "CURRENT")
+                self.assertIn(made, got.detail)
+                self.assertEqual(run.call_args.args[0][-1], "https://raw.githubusercontent.com/"
+                                                            "oeis/oeisdata/main/time.txt")
+
+    def test_an_export_without_a_readable_date_is_not_current(self):
+        for body, returncode in ((b"", 0), (b"<html>", 0), (b"2026-05-27T03:00:21\n", 0),
+                                 (b"", 22)):
+            with self.subTest(body=body), served(body, returncode):
+                self.assertEqual(confirm_export().status, "UNREACHABLE")
 
     def test_reads_a_stored_entry(self):
         with open(STORED, encoding="utf-8") as fh:

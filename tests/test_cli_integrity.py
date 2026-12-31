@@ -1,5 +1,6 @@
 """Exercise the CLI's rejection and export checks with a tiny real module."""
 
+import datetime
 import json
 import pathlib
 import re
@@ -146,8 +147,35 @@ ENTRY = "%I A000001 #1\n%S A000001 2,3,5,7,11\n%O A000001 0,1\n"
 ])
 def test_live_cli_failure_changes_exit_status(project, monkeypatch, capsys, entry, status):
     monkeypatch.setattr(verify, "fetch_entry", lambda _: entry)
+    today = datetime.datetime.now(datetime.UTC).isoformat()
+    monkeypatch.setattr(verify, "_get", lambda *_: today.encode())
     assert cli.main(["verify", "--live"]) == (0 if status in ("CONFIRMED", "AHEAD") else 1)
     assert f"A000001  {status} " in capsys.readouterr().out
+
+
+def test_live_cli_fails_on_an_old_export_though_every_term_is_in_it(project, monkeypatch, capsys):
+    monkeypatch.setattr(verify, "fetch_entry", lambda _: ENTRY)
+    monkeypatch.setattr(verify, "_get", lambda *_: b"2026-10-01T03:00:21-04:00\n")
+    assert cli.main(["verify", "--live"]) == 1
+    printed = capsys.readouterr().out
+    assert "A000001  CONFIRMED " in printed
+    assert "NOT confirmed: export STALE" in printed
+
+
+@pytest.mark.parametrize("made, status", [("2026-10-01T03:00:21-04:00", "STALE"), ("<html>", "UNREACHABLE")])
+def test_a_snapshot_of_an_old_export_is_refused(project, monkeypatch, capsys, made, status):
+    """The file would give the day of the fetch as the day the OEIS published these terms."""
+    out = project[1].parent / "today.json"
+    monkeypatch.setattr(verify, "fetch_entry", lambda _: ENTRY)
+    monkeypatch.setattr(verify, "_get", lambda *_: made.encode())
+    assert cli.main(["snapshot", "--out", str(out)]) == 1
+    assert f"export {status}" in capsys.readouterr().err
+    assert not out.exists()
+
+    now = datetime.datetime.now(datetime.UTC).isoformat()
+    monkeypatch.setattr(verify, "_get", lambda *_: now.encode())
+    assert cli.main(["snapshot", "--out", str(out)]) == 0
+    assert json.loads(out.read_text())["sequences"]["A000001"]["data"] == FULL
 
 
 def test_the_accepted_terms_are_the_new_terms_of_the_readme():

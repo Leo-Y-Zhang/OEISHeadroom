@@ -27,20 +27,6 @@ TEMPLATE = os.path.join(ROOT, "README.template.md")
 OUT = os.path.join(ROOT, "README.md")
 
 
-def survey_source(sources: dict | None) -> str:
-    """Where the list in survey.json comes from, as far as anyone can tell."""
-    if sources:
-        return ("The list was made from two files that the OEIS replaces every day: "
-                + " and ".join(f"`{name}` of {s['last_modified']}"
-                               for name, s in sources.items())
-                + ". Their SHA-256 are in `survey.json`.")
-    return ("The list was first committed on 30 August 2026 and cannot be made again. The two\n"
-            "files behind it were not kept, their date and hash were not written down, and the\n"
-            "OEIS replaces both every day. The total is the number noted then. `survey` now\n"
-            "stores the date and the SHA-256 of both files with the list, and this paragraph is\n"
-            "written from them.")
-
-
 def results_table(results, names) -> str:
     rows = ["| sequence | published | new | total | what it counts |",
             "|---|---:|---:|---:|---|"]
@@ -97,7 +83,9 @@ def main() -> int:
         "N_PUBLISHED_CHECKED": str(sum(r.n_published for r in passed)),
         "N_SURVEY": f"{len(survey['found']):,}",
         "N_SEQUENCES": f"{survey['n_sequences']:,}",
-        "SURVEY_SOURCE": survey_source(survey["sources"]),
+        "N_MORE": f"{survey['n_more']:,}",
+        "SURVEY_COMMIT": survey["commit"],
+        "SURVEY_DATE": survey["date"][:10],
         "SNAPSHOT_DATE": snap_doc["fetched_utc"][:10],
     }
 

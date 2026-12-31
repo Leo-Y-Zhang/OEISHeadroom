@@ -25,7 +25,7 @@ One page for the next person who changes this code, and for anyone asked to expl
 - A survey is made from one commit of the official export of the OEIS and names it, so that the same command gives the same
   file, `oeisheadroom/survey.py`.
 - Programs keep to the rules of the OEIS: they read its official export (github.com/oeis/oeisdata, about a day behind the
-  website), say who they are, never touch the search, and wait ten seconds after each file from oeis.org,
+  website), say who they are, never touch the search, and wait ten seconds before each file from oeis.org,
   `tests/test_confirm.py::test_no_program_here_uses_the_search_or_calls_itself_a_browser`.
 - One file per sequence, standard library only, with the definition and the reason for the shortcut at its top,
   `sequences/a319381.py`.

@@ -156,11 +156,19 @@ def rooted_forests(n):
                          for rest in rooted_forests(n - size)}))
 
 
+def marked(forest):
+    """The forest once for each vertex, with that vertex marked."""
+    for i, tree in enumerate(forest):
+        rest = forest[:i] + forest[i + 1:]
+        yield rest, "this root", tree
+        for branch in marked(tree):
+            yield rest, "in this tree", branch
+
+
 def forest_orbits(forest):
-    parts = []
-    for tree, copies in Counter(forest).items():
-        parts.extend(copies * size for size in (1,) + forest_orbits(tree))
-    return tuple(sorted(parts))
+    # Vertices are interchangeable exactly when marking them gives isomorphic forests. That
+    # k equal branches make orbits k times as large is what the programs use, so not used here.
+    return tuple(sorted(Counter(marked(forest)).values()))
 
 
 def unrooted_orbits(tree):

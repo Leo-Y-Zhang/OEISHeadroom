@@ -4,8 +4,8 @@
 
 Both sequences ask which partitions of n are the orbit sizes of a tree or a forest. The
 programs in sequences/ build the set of these partitions, one kind of branch after the
-other. This one never builds the set. It works out how many trees there are for every partition, and the answer
-is the number of partitions for which that number is not zero.
+other. This one never builds the set. It works out how many trees there are for every
+partition, and the answer is the number of partitions for which that number is not zero.
 
 Write a partition as a monomial, 3+1+1 as x1^2 x3. Let T and F be the sums of the monomials
 of all rooted trees and of all rooted forests.

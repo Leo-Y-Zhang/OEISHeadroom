@@ -138,7 +138,7 @@ python second/compare.py ./plain_count
 ```
 
 All 123 new terms come out the same, 98 of them one at a time and 25 with the
-power series, in about two minutes. CI runs it on every push.
+power series, in half a minute on a GitHub runner. CI runs it on every push.
 
 ## Confirming the published record
 

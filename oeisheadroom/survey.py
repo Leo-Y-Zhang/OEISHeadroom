@@ -1,7 +1,7 @@
 """Find OEIS sequences with computational headroom left in them.
 
 The OEIS marks sequences whose author wants more terms with the keyword `more`.
-There are 26,751 of them. Almost all are unattackable: probable-prime searches
+There were 26,751 of them in August 2026. Almost all are unattackable: probable-prime searches
 owned by specialists with optimised software, or famous problems that have had
 supercomputers pointed at them for decades. This module finds the residue -
 sequences that stopped early because somebody's brute force ran out of patience,
@@ -11,7 +11,7 @@ Two things had to be got right, and both were got wrong first.
 
 **The search API cannot do this.** It caps pagination at start=200, so it will
 not enumerate a 19,113-result query however politely you ask. The bulk dumps
-(names.gz, stripped.gz) carry all 399,277 sequences and can be filtered offline
+(names.gz, stripped.gz) carry every sequence and can be filtered offline
 with complete coverage and no rate limit.
 
 **Few terms means HARD, not neglected - unless the terms are also small.** A
@@ -32,13 +32,14 @@ cosmetic preference.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import os
 import re
 import subprocess
+import time
 
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/127.0 Safari/537.36")
+from . import USER_AGENT
 
 BULK = {"names": "https://oeis.org/names.gz",
         "stripped": "https://oeis.org/stripped.gz"}
@@ -86,9 +87,10 @@ def download(cache_dir: str) -> dict[str, str]:
             # saved under the dump's name.
             part = path + ".part"
             try:
-                subprocess.run(["curl", "-sfL", "-A", UA, url, "-o", part],
+                subprocess.run(["curl", "-sfL", "-A", USER_AGENT, url, "-o", part],
                                check=True, timeout=900)
                 os.replace(part, path)
+                time.sleep(10)       # what robots.txt of oeis.org asks between requests
             finally:
                 if os.path.exists(part):
                     os.remove(part)
@@ -96,8 +98,25 @@ def download(cache_dir: str) -> dict[str, str]:
     return paths
 
 
-def load(cache_dir: str) -> dict[str, dict]:
-    paths = download(cache_dir)
+def identify(path: str) -> dict[str, str]:
+    """Which file this was: the date the OEIS wrote into it, and its SHA-256.
+
+    The OEIS replaces both dumps every day under the same name, so without
+    these nobody can say later what a survey was made from.
+    """
+    with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if not line.startswith("#"):
+                break
+            _, found, date = line.partition("Last Modified:")
+            if found:
+                with open(path, "rb") as raw:
+                    return {"last_modified": date.strip(),
+                            "sha256": hashlib.file_digest(raw, "sha256").hexdigest()}
+    raise ValueError(f"{os.path.basename(path)} does not say when it was made")
+
+
+def load(paths: dict[str, str]) -> dict[str, dict]:
     seqs: dict[str, dict] = {}
     # errors="replace" is deliberate: a handful of names carry non-UTF-8 bytes,
     # and a name that renders imperfectly is not a reason to drop a sequence.
@@ -149,8 +168,10 @@ def assess(name: str, data: str) -> dict | None:
     return {"n_terms": len(terms), "last": last, "growth": round(growth, 2)}
 
 
-def survey(cache_dir: str) -> list[dict]:
-    seqs = load(cache_dir)
+def survey(cache_dir: str) -> dict:
+    """The sequences with headroom, and what they were found in."""
+    paths = download(cache_dir)
+    seqs = load(paths)
     out = []
     for aid, rec in seqs.items():
         verdict = assess(rec["name"], rec.get("data") or "")
@@ -160,10 +181,14 @@ def survey(cache_dir: str) -> list[dict]:
     # Headroom ranking: many published terms to validate an implementation
     # against, a small final value, and gentle growth all point the same way.
     out.sort(key=lambda k: (k["last"] / max(k["n_terms"], 1), k["growth"]))
-    return out
+    return {"sources": {f"{name}.gz": identify(path) for name, path in paths.items()},
+            "n_sequences": len(seqs), "found": out}
 
 
-def write(rows: list[dict], path: str) -> None:
+def write(doc: dict, path: str) -> None:
+    # One line for each field, so that a new survey differs from the last one
+    # only where it is different.
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump(rows, fh, indent=1)
-        fh.write("\n")
+        fh.write(f'{{"sources": {json.dumps(doc["sources"])},\n'
+                 f'"n_sequences": {doc["n_sequences"]},\n'
+                 f'"found": {json.dumps(doc["found"], indent=1)}}}\n')

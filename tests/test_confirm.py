@@ -32,14 +32,16 @@ from oeisheadroom.verify import (  # noqa: E402
     confirm_one,
     data_line,
     fetch_bfile,
+    fetch_entry,
     fetch_published,
     fits_in_data,
-    is_synthesized,
     parse_bfile,
+    parse_entry,
 )
 
 BASE = [1, 2, 3, 5, 8]
 OURS = [13, 21, 34]
+STORED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "A337114.seq")
 
 
 def confirm(live, baseline=BASE, ours=OURS, offset=1):
@@ -114,13 +116,21 @@ class TestRefuses(unittest.TestCase):
         self.assertFalse(r.ok)
 
 
-def table(terms, offset=1, first_index=None, synthesized=False):
-    """A b-file as the OEIS serves it: an uploaded one by default, or with the
-    header the OEIS writes on one it synthesized from the DATA field."""
+def table(terms, offset=1, first_index=None):
+    """A b-file somebody uploaded."""
     start = offset if first_index is None else first_index
-    head = ("# A000001 (b-file synthesized from sequence entry)\n" if synthesized
-            else "# A000001: Table of n, a(n) for n = 1..8.\n")
-    return head + "".join(f"{start + i} {t}\n" for i, t in enumerate(terms))
+    return "# A000001: Table of n, a(n) for n = 1..8.\n" + "".join(
+        f"{start + i} {t}\n" for i, t in enumerate(terms))
+
+
+def entry(terms, offset=1, bfile=False):
+    """An entry as the official export stores it, with the terms on two lines."""
+    head, tail = terms[:3], terms[3:]
+    link = ('%H A000001 Somebody, <a href="/A000001/b000001.txt">Table of n, a(n)</a>\n'
+            if bfile else "")
+    return (f"%I A000001 #7 Sep 02 2026 14:50:50\n%S A000001 {','.join(map(str, head))},\n"
+            f"%T A000001 {','.join(map(str, tail))}\n%N A000001 A test.\n{link}"
+            f"%O A000001 {offset},2\n")
 
 
 class TestParseBfile(unittest.TestCase):
@@ -151,10 +161,6 @@ class TestParseBfile(unittest.TestCase):
     def test_a_b_file_with_no_terms_is_an_error(self):
         with self.assertRaises(ValueError):
             parse_bfile("# nothing here\n")
-
-    def test_a_synthesized_b_file_is_recognised_by_its_header(self):
-        self.assertTrue(is_synthesized(table(BASE, synthesized=True)))
-        self.assertFalse(is_synthesized(table(BASE)))
 
 
 class TestConfirmBfile(unittest.TestCase):
@@ -229,95 +235,101 @@ class TestConfirmLive(unittest.TestCase):
         return Result("A000001", ok, "reproduces every published term",
                       len(BASE), len(BASE) + len(OURS), list(OURS), 0.0, 1)
 
-    def run_live(self, data, bfile):
-        return confirm_live([self.result()], self.snapshot(),
-                            fetch=lambda sid: data, fetch_b=lambda sid: bfile,
-                            pause=0)
+    def run_live(self, text, bfile=None, accepted=0):
+        def fetch_b(sid):
+            self.assertIn("/b000001.txt", text, "a b-file was fetched that nobody uploaded")
+            return bfile
 
-    def test_fetches_and_classifies_each_passing_sequence(self):
-        out = self.run_live(BASE + OURS, table(BASE + OURS))
-        self.assertEqual([r.status for r in out], ["CONFIRMED"])
+        return confirm_live([self.result()], self.snapshot(), {"A000001": accepted},
+                            fetch=lambda sid: text, fetch_b=fetch_b)
+
+    def test_classifies_the_entry_of_each_passing_sequence(self):
+        for terms, status, confirmed in ((BASE + OURS, "CONFIRMED", 3),
+                                         (BASE + OURS + [55], "AHEAD", 3),
+                                         (BASE, "PENDING", 0),
+                                         (BASE + [13, 21, 35], "MISMATCH", 2),
+                                         (BASE[:4] + [9] + OURS, "REVISED", 0)):
+            with self.subTest(status=status):
+                out = self.run_live(entry(terms))
+                self.assertEqual([(r.status, r.n_confirmed) for r in out], [(status, confirmed)])
+
+    def test_a_value_pasted_in_twice_is_a_mismatch_not_an_extension(self):
+        out = self.run_live(entry(BASE + [8] + OURS))
+        self.assertEqual(out[0].status, "MISMATCH")
+        self.assertIn("a(6)", out[0].detail)
+
+    def test_an_entry_with_another_offset_is_revised(self):
+        """The terms are equal and every one of them now has another index."""
+        out = self.run_live(entry(BASE + OURS, offset=0))
+        self.assertEqual(out[0].status, "REVISED")
+        self.assertIn("a(0)", out[0].detail)
+
+    def test_fewer_terms_than_were_accepted_is_missing(self):
+        """An editor who takes accepted terms out again leaves an entry that
+        looks as if they had never been approved."""
+        for terms in (BASE, BASE + OURS[:2]):
+            with self.subTest(terms=terms):
+                self.assertTrue(self.run_live(entry(terms))[0].ok)
+                out = self.run_live(entry(terms), accepted=3)
+                self.assertEqual(out[0].status, "MISSING")
+                self.assertFalse(out[0].ok)
+                self.assertIn("accepted 3 new terms", out[0].detail)
+        self.assertEqual(self.run_live(entry(BASE + OURS), accepted=3)[0].status, "CONFIRMED")
+        self.assertEqual(self.run_live(entry(BASE + OURS + [55]), accepted=3)[0].status, "AHEAD")
+
+    def test_missing_does_not_hide_a_wrong_term(self):
+        out = self.run_live(entry(BASE + [13, 22]), accepted=3)
+        self.assertEqual(out[0].status, "MISMATCH")
+
+    def test_accepted_terms_that_no_module_computes_are_missing(self):
+        out = confirm_live([], {}, {"A000001": 3}, fetch=None, fetch_b=None)
+        self.assertEqual([r.status for r in out], ["MISSING"])
 
     def test_a_wrong_term_past_the_data_field_is_caught_in_the_b_file(self):
         """An extension too long for DATA is published in its b-file, so a
         check reading DATA alone confirms the head and never sees the rest."""
-        out = self.run_live(BASE + OURS[:1], table(BASE + [13, 21, 35]))
+        out = self.run_live(entry(BASE + OURS[:1], bfile=True), table(BASE + [13, 21, 35]))
         self.assertEqual(out[0].status, "MISMATCH")
         self.assertIn("b-file", out[0].detail)
         self.assertIn("a(8)", out[0].detail)
 
     def test_the_b_file_speaks_for_terms_the_data_field_was_trimmed_of(self):
-        out = self.run_live(BASE + OURS[:1], table(BASE + OURS))
+        out = self.run_live(entry(BASE + OURS[:1], bfile=True), table(BASE + OURS), accepted=3)
         self.assertEqual(out[0].status, "CONFIRMED")
         self.assertEqual(out[0].n_confirmed, 3)
 
     def test_a_wrong_data_field_is_not_rescued_by_a_right_b_file(self):
-        out = self.run_live(BASE + [13, 22], table(BASE + OURS))
+        out = self.run_live(entry(BASE + [13, 22], bfile=True), table(BASE + OURS))
         self.assertEqual(out[0].status, "MISMATCH")
         self.assertIn("DATA", out[0].detail)
 
     def test_an_unfetchable_b_file_is_not_confirmed_by_the_data_field(self):
         """Default-deny: half the published record checked is not a pass."""
-        out = self.run_live(BASE + OURS, None)
+        out = self.run_live(entry(BASE + OURS, bfile=True), None)
         self.assertEqual(out[0].status, "UNREACHABLE")
 
     def test_a_mismatch_outranks_an_unreachable_source(self):
-        out = self.run_live(None, table(BASE + [13, 21, 35]))
+        out = self.run_live(entry(BASE + [13, 21, 35], bfile=True), None)
         self.assertEqual(out[0].status, "MISMATCH")
 
     def test_when_both_fail_both_reasons_are_given(self):
-        out = self.run_live(None, "<html>challenge</html>\n")
-        self.assertEqual(out[0].status, "UNREACHABLE")
-        self.assertIn("DATA: could not fetch", out[0].detail)
+        out = self.run_live(entry(BASE[:4] + [9], bfile=True), "<html>challenge</html>\n")
+        self.assertEqual(out[0].status, "REVISED")
+        self.assertIn("DATA: OEIS changed", out[0].detail)
         self.assertIn("b-file: could not read", out[0].detail)
 
-    def test_a_synthesized_b_file_checks_the_data_field_without_fetching_it(self):
-        """The OEIS rendered it from DATA, so it is DATA with indices. And the
-        endpoint DATA comes from answers automated clients with a challenge."""
-        calls = []
-
-        def fetch(sid):
-            calls.append(sid)
-            return None
-
-        out = confirm_live([self.result()], self.snapshot(), fetch=fetch,
-                           fetch_b=lambda sid: table(BASE + OURS, synthesized=True),
-                           pause=0)
-        self.assertEqual(out[0].status, "CONFIRMED")
-        self.assertEqual(out[0].n_confirmed, 3)
-        self.assertIn("synthesized", out[0].detail)
-        self.assertEqual(calls, [])
-
-    def test_a_wrong_term_in_a_synthesized_b_file_is_a_mismatch(self):
-        out = self.run_live(None, table(BASE + [13, 21, 35], synthesized=True))
-        self.assertEqual(out[0].status, "MISMATCH")
-        self.assertIn("a(8)", out[0].detail)
-
-    def test_a_b_file_longer_than_ours_is_checked_where_they_overlap(self):
-        """An entry somebody extended further is longer than ours, and so is a
-        b-file with a value pasted in twice, every term of ours a row down in it.
-        The second is a mismatch, not an extension."""
-        out = self.run_live(None, table(BASE + [8] + OURS, synthesized=True))
-        self.assertEqual(out[0].status, "MISMATCH")
-        self.assertIn("a(6)", out[0].detail)
-
-    def test_an_uploaded_b_file_does_not_stand_in_for_the_data_field(self):
-        """An uploaded b-file is a separate record from DATA; if DATA cannot
-        be fetched, half the published record is unchecked, which is not a
-        pass."""
-        out = self.run_live(None, table(BASE + OURS))
-        self.assertEqual(out[0].status, "UNREACHABLE")
-        self.assertIn("DATA", out[0].detail)
+    def test_an_entry_that_cannot_be_had_or_read_is_unreachable(self):
+        whole = entry(BASE + OURS)
+        for text in (None, "", "404: Not Found", whole.replace("A000001", "A000002"),
+                     whole[:whole.index("%T")], whole.replace("%O A000001 1,2\n", ""),
+                     "".join(line for line in whole.splitlines(True) if line[:2] != "%T")):
+            with self.subTest(text=text):
+                self.assertEqual(self.run_live(text, accepted=3)[0].status, "UNREACHABLE")
 
     def test_a_sequence_that_failed_the_gate_is_not_reported_twice(self):
         calls = []
-
-        def fetch(sid):
-            calls.append(sid)
-            return BASE
-
-        out = confirm_live([self.result(ok=False)], self.snapshot(),
-                           fetch=fetch, fetch_b=fetch, pause=0)
+        out = confirm_live([self.result(ok=False)], self.snapshot(), {"A000001": 3},
+                           fetch=calls.append, fetch_b=calls.append)
         self.assertEqual(out, [])
         self.assertEqual(calls, [])           # and it does not hit the network
 
@@ -332,62 +344,69 @@ def served(body: bytes, returncode: int = 0, stderr: bytes = b"", log=None):
         yield run
 
 
-class TestFetchPublished(unittest.TestCase):
-    """fetch_published promises a list of terms or None, never an exception:
-    one sequence OEIS will not answer for must come back UNREACHABLE, not take
-    the whole confirmation run down with a traceback."""
+class TestExport(unittest.TestCase):
+    """robots.txt of oeis.org keeps programs out of its search; the export does not."""
 
-    def test_reads_the_data_field_of_the_current_list_format(self):
-        with served(b'[{"number": 1, "data": "1,2,3,5,8"}]'):
-            self.assertEqual(fetch_published("A000001"), [1, 2, 3, 5, 8])
+    def test_asks_the_official_export_and_says_who_asks(self):
+        with served(b"%I A337114\n") as run:
+            self.assertEqual(fetch_entry("A337114"), "%I A337114\n")
+        command = run.call_args.args[0]
+        self.assertEqual(command[-1], "https://raw.githubusercontent.com/oeis/oeisdata/main/"
+                                      "seq/A337/A337114.seq")
+        self.assertRegex(command[command.index("-A") + 1], r"^oeisheadroom/[\d.]+$")
 
-    def test_reads_the_older_results_wrapper(self):
-        with served(b'{"count": 1, "results": [{"number": 1, "data": "1,2,3"}]}'):
-            self.assertEqual(fetch_published("A000001"), [1, 2, 3])
+    def test_no_program_here_uses_the_search_or_calls_itself_a_browser(self):
+        package = os.path.dirname(verify.__file__)
+        for name in sorted(f for f in os.listdir(package) if f.endswith(".py")):
+            with open(os.path.join(package, name), encoding="utf-8") as fh:
+                source = fh.read()
+            for forbidden in ("oeis.org/search", "oeis.org/draft", "oeis.org/edit",
+                              "oeis.org/history", "Mozilla"):
+                self.assertFalse(forbidden in source, f"{name}: {forbidden}")
 
-    def test_no_hit_in_either_format_is_none(self):
-        for body in (b"null", b"[]", b'{"count": 0, "results": null}',
-                     b'{"count": 0, "results": []}'):
-            with self.subTest(body=body), served(body):
-                self.assertIsNone(fetch_published("A000001"))
+    def test_reads_a_stored_entry(self):
+        with open(STORED, encoding="utf-8") as fh:
+            stored = parse_entry("A337114", fh.read())
+        self.assertEqual((stored.offset, len(stored.data), stored.has_bfile), (1, 36, False))
+        self.assertEqual(stored.data[21:25], [773, 912, 1237, 1430])   # over the line breaks
+        self.assertEqual(stored.data[-1], 14280)
 
-    def test_a_record_without_a_usable_data_field_is_none(self):
-        for body in (b'[{"number": 1}]', b'[{"number": 1, "data": 5}]',
-                     b'["A000001"]', b'[{"number": 1, "data": "1,x,3"}]'):
-            with self.subTest(body=body), served(body):
-                self.assertIsNone(fetch_published("A000001"))
+    def test_an_uploaded_b_file_is_noticed(self):
+        self.assertTrue(parse_entry("A000001", entry(BASE, bfile=True)).has_bfile)
+        self.assertFalse(parse_entry("A000001", entry(BASE)).has_bfile)
 
-    def test_an_error_page_is_none(self):
-        with served(b"<html>Too Many Requests</html>"):
-            self.assertIsNone(fetch_published("A000001"))
+    def test_the_snapshot_reads_the_data_field(self):
+        with served(entry(BASE).encode()):
+            self.assertEqual(fetch_published("A000001"), BASE)
 
-    def test_a_failed_transfer_is_none(self):
-        with served(b'[{"number": 1, "data": "1,2,3"}]', returncode=22):
-            self.assertIsNone(fetch_published("A000001"))
-
-    def test_says_why_a_fetch_failed(self):
-        """UNREACHABLE alone does not say whether to retry, change the client
-        or ask the OEIS. The reason goes to stderr, and so into the CI log."""
+    def test_a_failed_fetch_is_none_and_says_why(self):
+        """UNREACHABLE alone does not say whether to retry or change something.
+        The reason goes to stderr, and so into the CI log."""
         log = io.StringIO()
-        with served(b"", returncode=22, log=log,
-                    stderr=b"curl: (22) The requested URL returned error: 403"):
-            fetch_published("A000001")
-        self.assertIn("id:A000001", log.getvalue())
-        self.assertIn("error: 403", log.getvalue())
+        with served(entry(BASE).encode(), returncode=22, log=log,
+                    stderr=b"curl: (22) The requested URL returned error: 404"):
+            self.assertIsNone(fetch_published("A000001"))
+        self.assertIn("A000001.seq", log.getvalue())
+        self.assertIn("error: 404", log.getvalue())
 
-    def test_quotes_a_page_that_is_not_json(self):
+    def test_a_page_that_is_no_entry_is_none_and_is_quoted(self):
         log = io.StringIO()
-        with served(b"<html><title>Checking your browser</title>", log=log):
-            fetch_published("A000001")
-        self.assertIn("not JSON", log.getvalue())
-        self.assertIn("Checking your browser", log.getvalue())
+        with served(b"<html>Too Many Requests</html>", log=log):
+            self.assertIsNone(fetch_published("A000001"))
+        self.assertIn("Too Many Requests", log.getvalue())
 
 
 class TestFetchBfile(unittest.TestCase):
-    def test_asks_for_the_entry_s_own_b_file(self):
+    def setUp(self):
+        sleep = mock.patch.object(verify.time, "sleep")
+        self.sleep = sleep.start()
+        self.addCleanup(sleep.stop)
+
+    def test_asks_for_the_entry_s_own_b_file_ten_seconds_after_the_last(self):
         with served(b"1 1\n") as run:
             self.assertEqual(fetch_bfile("A319381"), "1 1\n")
         self.assertIn("https://oeis.org/A319381/b319381.txt", run.call_args.args[0])
+        self.sleep.assert_called_once_with(10)
 
     def test_an_http_error_is_none_rather_than_the_error_page(self):
         with served(b"<html>404</html>", returncode=22):

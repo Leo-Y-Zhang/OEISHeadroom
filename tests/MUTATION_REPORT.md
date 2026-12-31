@@ -24,6 +24,9 @@ The original tests killed 13 mutants and the gate killed another 15. “After”
 adds the new pytest tests: pytest alone killed all 53. There were no syntax-error
 mutants or timeouts counted as kills.
 
+The table is the run of 29 October 2026. Mutant V10 changed a function that is gone since
+31 December 2026 (it recognised a b-file made by the OEIS), so the runner now has 52.
+
 | Module | Mutants tried | Killed before | Killed after |
 |---|---:|---:|---:|
 | `oeisheadroom/verify.py` | 16 | 13 | 16 |

@@ -145,6 +145,18 @@ class TestDownload(unittest.TestCase):
     """A cached dump over the size floor is trusted on sight, so nothing but a
     finished download may ever be found at a cache path."""
 
+    def setUp(self):
+        sleep = mock.patch.object(survey.time, "sleep")
+        self.sleep = sleep.start()
+        self.addCleanup(sleep.stop)
+
+    def test_ten_seconds_lie_between_the_two_files(self):
+        run, calls = fake_curl()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(survey.subprocess, "run", run):
+            survey.download(d)
+        self.assertEqual(calls, list(survey.BULK.values()))
+        self.assertEqual(self.sleep.call_args_list, [mock.call(10)] * 2)
+
     def test_an_interrupted_download_is_not_left_in_the_cache(self):
         run, _ = fake_curl(fail_on="stripped")
         with tempfile.TemporaryDirectory() as d:

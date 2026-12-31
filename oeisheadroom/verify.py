@@ -46,8 +46,11 @@ import subprocess
 import sys
 import time
 
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/127.0 Safari/537.36")
+from . import USER_AGENT
+
+# The OEIS Foundation's own export, (c) The OEIS Foundation Inc., CC BY-SA 4.0.
+EXPORT = "https://raw.githubusercontent.com/oeis/oeisdata/main/seq"
+OEIS_PAUSE = 10  # seconds between two requests to oeis.org, as its robots.txt asks
 
 
 @dataclasses.dataclass
@@ -77,7 +80,7 @@ def _get(url: str, timeout: int) -> bytes | None:
     """GET a URL with curl, following redirects. None on any failure, an HTTP
     error status included."""
     try:
-        out = subprocess.run(["curl", "-s", "-S", "-f", "-L", "-A", UA, url],
+        out = subprocess.run(["curl", "-s", "-S", "-f", "-L", "-A", USER_AGENT, url],
                              capture_output=True, timeout=timeout)
     except (subprocess.SubprocessError, OSError) as exc:
         _fetch_failed(url, repr(exc))
@@ -89,44 +92,63 @@ def _get(url: str, timeout: int) -> bytes | None:
     return out.stdout
 
 
-def fetch_published(seq_id: str, timeout: int = 60) -> list[int] | None:
-    """Pull a sequence's DATA line straight from OEIS. None on any failure.
+def fetch_entry(seq_id: str, timeout: int = 60) -> str | None:
+    """One OEIS entry as text, from the official export. None on any failure.
 
-    Note the explicit utf-8 decode: OEIS records carry accented author names,
-    and Windows' cp1252 default raises UnicodeDecodeError on them.
+    robots.txt of oeis.org keeps programs out of its search. The export on
+    GitHub holds every entry in the internal format and is pushed about once a
+    day, so an answer can be a day behind the website.
     """
-    url = f"https://oeis.org/search?q=id:{seq_id}&fmt=json"
-    body = _get(url, timeout)
-    if body is None:
-        return None
+    body = _get(f"{EXPORT}/{seq_id[:4]}/{seq_id}.seq", timeout)
+    return None if body is None else body.decode("utf-8", "replace")
+
+
+@dataclasses.dataclass
+class Entry:
+    offset: int
+    data: list[int]
+    has_bfile: bool
+
+
+def parse_entry(seq_id: str, text: str) -> Entry:
+    """Read an entry in the internal format: "%X A000001 ..." on every line.
+
+    The DATA field is on the lines %S, %T and %U, and each but the last ends
+    with a comma, so an entry cut off between them is an error here, not a
+    shorter list. ValueError for anything that is not this entry, whole.
+    """
+    fields: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        tag, _, rest = line.partition(" ")
+        number, _, content = rest.partition(" ")
+        if tag.startswith("%") and number == seq_id:
+            fields.setdefault(tag, []).append(content.strip())
+    data = "".join(sum((fields.get(tag, []) for tag in ("%S", "%T", "%U")), []))
+    if not data or "%O" not in fields:
+        raise ValueError(f"no DATA and offset of {seq_id} in {text[:60]!r}")
+    return Entry(int(fields["%O"][0].split(",")[0]), [int(x) for x in data.split(",")],
+                 any(f"/{seq_id}/b{seq_id[1:]}.txt" in link for link in fields.get("%H", [])))
+
+
+def fetch_published(seq_id: str) -> list[int] | None:
+    """The DATA field of a sequence today. None on any failure."""
+    text = fetch_entry(seq_id)
     try:
-        doc = json.loads(body.decode("utf-8", "replace"))
-    except json.JSONDecodeError:
-        _fetch_failed(url, f"the response is not JSON: {body[:80]!r}")
-        return None
-    # The search answers with a bare list of records, or null for no hit; the
-    # older API wrapped the same list as {"results": [...]}, with null for no
-    # hit. Anything else is a failure to fetch, not an exception: one entry
-    # that will not answer must not take every other verdict down with it.
-    recs = doc.get("results") if isinstance(doc, dict) else doc
-    if not isinstance(recs, list) or not recs or not isinstance(recs[0], dict):
-        _fetch_failed(url, f"no record in the response: {body[:80]!r}")
-        return None
-    data = recs[0].get("data")
-    if not isinstance(data, str):
-        return None
-    try:
-        return [int(x) for x in data.split(",") if x.strip()]
-    except ValueError:
+        return None if text is None else parse_entry(seq_id, text).data
+    except ValueError as exc:
+        _fetch_failed(seq_id, str(exc))
         return None
 
 
 def fetch_bfile(seq_id: str, timeout: int = 60) -> str | None:
-    """The b-file the OEIS serves for a sequence, as text. None on any failure.
+    """The b-file somebody uploaded for a sequence, as text. None on any failure.
 
-    This is where an extension too long for the DATA field is published, so it
-    is the only place the end of one can be checked.
+    An extension too long for the DATA field is published there, so it is the
+    only place the end of one can be checked. The export holds a pointer to a
+    b-file and not the file, so this one comes from oeis.org, which allows it
+    and asks for ten seconds between two requests.
     """
+    time.sleep(OEIS_PAUSE)
     body = _get(f"https://oeis.org/{seq_id}/b{seq_id[1:]}.txt", timeout)
     return None if body is None else body.decode("utf-8-sig", "replace")
 
@@ -246,7 +268,7 @@ def check_all(seq_dir: str, snapshot_path: str,
 
 
 def snapshot(seq_dir: str, out_path: str) -> dict:
-    """Record what OEIS publishes today, so verification is reproducible."""
+    """Record what OEIS publishes, so verification is reproducible."""
     ids = sorted(os.path.splitext(f)[0].upper() for f in os.listdir(seq_dir)
                  if f.startswith("a") and f.endswith(".py"))
     seqs, failed = {}, []
@@ -256,9 +278,9 @@ def snapshot(seq_dir: str, out_path: str) -> dict:
             failed.append(sid)
         else:
             seqs[sid] = {"data": data, "n_terms": len(data)}
-        time.sleep(0.5)                       # be a polite client
+        time.sleep(1)                         # be a polite client
     doc = {"fetched_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-           "source": "https://oeis.org/search?q=id:<A-number>&fmt=json",
+           "source": f"{EXPORT}/<A000>/<A-number>.seq",
            "sequences": seqs}
     if failed:
         doc["failed"] = failed
@@ -282,17 +304,18 @@ def snapshot(seq_dir: str, out_path: str) -> dict:
 #
 # So the live data is compared against the frozen baseline PLUS the terms the
 # gate just recomputed, and every way that can disagree gets its own verdict
-# rather than one undifferentiated "drift". "The live data" is the b-file,
-# which is where an extension longer than DATA_CAP is published and which
-# carries its own indices to get wrong (a check of DATA alone would confirm the
-# head of such an extension and never see the rest), and the DATA field, which
-# a b-file the OEIS synthesized from the entry already is. See confirm_live.
+# rather than one undifferentiated "drift". "The live data" is the entry in the
+# OEIS's official export: its offset and its DATA field. Where somebody uploaded
+# a b-file, that is checked as well: an extension longer than DATA_CAP is
+# published there, and it carries its own indices to get wrong.
 #
 #   CONFIRMED   OEIS carries some or all of this repository's terms, all equal.
 #   AHEAD       all of them, and more past them -- somebody extended further.
 #   PENDING     still only the baseline. Submitted-not-yet-approved looks like
 #               this, and so does never-submitted; it is not a failure.
 #   CONFIRMED / AHEAD / PENDING are the three states that are not a problem.
+#   MISSING     fewer of our terms than accepted.json says the OEIS accepted.
+#               They were there once, so this is no longer PENDING.
 #   MISMATCH    OEIS and this repository disagree on a term past the baseline.
 #   REVISED     OEIS changed a term, or the offset, the gate verified against. The
 #               baseline is no longer what the OEIS says, so the evidence needs
@@ -369,17 +392,6 @@ def confirm_one(seq_id: str, offset: int, baseline: list[int],
                       f"past them", len(live), len(contributed))
 
 
-# The comment the OEIS puts at the head of a b-file it generated from the
-# entry's DATA field, because none was uploaded.
-SYNTHESIZED = "b-file synthesized from sequence entry"
-
-
-def is_synthesized(text: str) -> bool:
-    """Whether the OEIS rendered this b-file from the entry's DATA field."""
-    return any(line.startswith("#") and SYNTHESIZED in line
-               for line in text.splitlines())
-
-
 def parse_bfile(text: str) -> list[tuple[int, int]]:
     """Read a b-file into its (n, a(n)) pairs, in file order.
 
@@ -451,24 +463,20 @@ def _one_verdict(data: LiveResult, table: LiveResult) -> LiveResult:
     return max((data, table), key=lambda x: (x.n_confirmed, x.n_live))
 
 
-def confirm_live(results: list[Result], snapshot: dict, fetch=None, fetch_b=None,
-                 pause: float = 0.5) -> list[LiveResult]:
+def confirm_live(results: list[Result], snapshot: dict, accepted: dict[str, int],
+                 fetch=None, fetch_b=None) -> list[LiveResult]:
     """Check every sequence the offline gate passed against what the OEIS
-    publishes: its b-file (fetched by `fetch_b`) and its DATA field (`fetch`).
+    publishes: its DATA field (in the entry, from `fetch`) and, where somebody
+    uploaded one, its b-file (from `fetch_b`).
 
-    The b-file comes first. Where the OEIS synthesized it from the entry, it is
-    the DATA field with indices added, so checking it checks both and the DATA
-    field is not fetched again. That matters: the search endpoint the DATA
-    field comes from answers automated clients with a bot challenge (HTTP 403
-    from GitHub's runners), while b-files are served. Where the b-file was
-    uploaded, the DATA field is a separate record, and it is fetched and
-    checked as well.
+    `accepted` says how many new terms of each sequence the OEIS has accepted.
+    Fewer than that is not a wait for an editor, it is a loss: MISSING.
 
     A sequence that failed the gate is left out rather than reported as
     unconfirmed: its own failure is already the answer, and re-stating it as a
     second red line invites fixing the wrong thing.
     """
-    fetch = fetch or fetch_published
+    fetch = fetch or fetch_entry
     fetch_b = fetch_b or fetch_bfile
     out = []
     for r in results:
@@ -476,19 +484,38 @@ def confirm_live(results: list[Result], snapshot: dict, fetch=None, fetch_b=None
             continue
         baseline = list(snapshot.get(r.seq_id, {}).get("data") or [])
         ours = list(r.new_terms)
-        text = fetch_b(r.seq_id)
-        if pause:
-            time.sleep(pause)                 # be a polite client
-        table = confirm_bfile(r.seq_id, r.offset, baseline, ours, text)
-        if text is not None and is_synthesized(text):
-            out.append(dataclasses.replace(
-                table, detail=f"b-file, synthesized from DATA: {table.detail}"))
-            continue
-        data = confirm_one(r.seq_id, r.offset, baseline, ours, fetch(r.seq_id))
-        if pause:
-            time.sleep(pause)
-        out.append(_one_verdict(data, table))
+        verdict = _confirm_entry(r, baseline, ours, fetch(r.seq_id), fetch_b)
+        due = accepted.get(r.seq_id, 0)
+        if verdict.ok and verdict.n_confirmed < due:
+            verdict = dataclasses.replace(
+                verdict, status="MISSING",
+                detail=f"the OEIS accepted {due} new terms, {verdict.n_confirmed} of them are "
+                       f"confirmed now; {verdict.detail}")
+        out.append(verdict)
+    # Default-deny again: accepted terms that no module computes any more
+    # cannot be confirmed, and saying nothing would look like a pass.
+    for seq_id in sorted(set(accepted) - {r.seq_id for r in results}):
+        out.append(LiveResult(seq_id, "MISSING", f"the OEIS accepted {accepted[seq_id]} new "
+                                                 f"terms, and no module computes them"))
     return out
+
+
+def _confirm_entry(r: Result, baseline: list[int], ours: list[int], text: str | None,
+                   fetch_b) -> LiveResult:
+    if text is None:
+        return LiveResult(r.seq_id, "UNREACHABLE", "could not fetch the entry")
+    try:
+        entry = parse_entry(r.seq_id, text)
+    except ValueError as exc:
+        return LiveResult(r.seq_id, "UNREACHABLE", f"could not read the entry: {exc}")
+    if entry.offset != r.offset:
+        return LiveResult(r.seq_id, "REVISED",
+                          f"the OEIS entry starts at a({entry.offset}); the gate verified "
+                          f"from a({r.offset})", len(entry.data))
+    data = confirm_one(r.seq_id, r.offset, baseline, ours, entry.data)
+    if not entry.has_bfile:
+        return data
+    return _one_verdict(data, confirm_bfile(r.seq_id, r.offset, baseline, ours, fetch_b(r.seq_id)))
 
 
 def data_line(terms: list[int]) -> str:

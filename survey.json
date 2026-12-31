@@ -1,4 +1,6 @@
-[
+{"sources": null,
+"n_sequences": 399277,
+"found": [
  {
   "id": "A319381",
   "name": "Number of plane trees with n nodes where the sequence of branches directly under any given node is a membership-chain.",
@@ -14119,4 +14121,4 @@
   "last": 9264356481220,
   "growth": 8.27
  }
-]
+]}

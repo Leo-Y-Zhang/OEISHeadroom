@@ -1,19 +1,20 @@
 """OEISHeadroom CLI.
 
   oeisheadroom survey [--limit N] [--out FILE]
-      Filter all 399,277 OEIS sequences for ones with computational headroom
+      Filter every OEIS sequence for ones with computational headroom
       left: counting problems that stopped early because a brute force ran out
       of patience rather than because the problem is hard. Downloads the bulk
-      dumps once (~40 MB) and caches them.
+      dumps once (~40 MB) and caches them. Their dates and SHA-256 are stored
+      with the list.
 
   oeisheadroom verify [--live]
       THE GATE. For each attacked sequence, check the implementation reproduces
       every term OEIS already publishes, then report what lies past them. Exits
-      non-zero if any sequence fails. --live additionally fetches what the OEIS
-      publishes today (the b-file, and the DATA field where the b-file was
-      uploaded rather than synthesized from it) and confirms it matches the
-      frozen baseline plus the terms just computed -- a check on the published
-      record, not on this repository.
+      non-zero if any sequence fails. --live additionally reads the entries in
+      the OEIS's official export (github.com/oeis/oeisdata, about a day behind
+      the website) and confirms that they hold the frozen baseline plus the
+      terms just computed, all that were ever accepted -- a check on the
+      published record, not on this repository.
 
   oeisheadroom bfile [--outdir DIR] [--check]
       Render an OEIS b-file ("n a(n)" per line) for every sequence that passes
@@ -46,15 +47,20 @@ SEQ_DIR = os.path.join(ROOT, "sequences")
 SNAPSHOT = os.path.join(ROOT, "published.json")
 CACHE = os.path.join(ROOT, ".oeis-cache")
 SURVEY_OUT = os.path.join(ROOT, "survey.json")
+ACCEPTED = os.path.join(ROOT, "accepted.json")
 BFILE_DIR = os.path.join(ROOT, "bfiles")
 
 
 def cmd_survey(args) -> int:
     from .survey import survey, write
     print("downloading OEIS bulk dumps (cached after the first run)...")
-    rows = survey(CACHE)
-    write(rows, args.out or SURVEY_OUT)
-    print(f"\n{len(rows):,} sequences have headroom by these criteria\n")
+    doc = survey(CACHE)
+    rows = doc["found"]
+    write(doc, args.out or SURVEY_OUT)
+    for name, source in doc["sources"].items():
+        print(f"  {name} of {source['last_modified']}, SHA-256 {source['sha256']}")
+    print(f"\n{len(rows):,} of {doc['n_sequences']:,} sequences have headroom by these "
+          f"criteria\n")
     print(f"  {'id':<9} {'terms':>5} {'last':>13} {'growth':>7}  name")
     print(f"  {'-' * 9} {'-' * 5} {'-' * 13} {'-' * 7}  {'-' * 46}")
     for r in rows[:args.limit]:
@@ -81,7 +87,9 @@ def cmd_verify(args) -> int:
               "plus what was just computed...\n")
         with open(SNAPSHOT, encoding="utf-8") as fh:
             snap_doc = json.load(fh)
-        live = confirm_live(results, snap_doc["sequences"])
+        with open(ACCEPTED, encoding="utf-8") as fh:
+            accepted = json.load(fh)["new_terms"]
+        live = confirm_live(results, snap_doc["sequences"], accepted)
         if not live:
             print("  nothing to confirm: no sequence passed the gate\n")
         else:
@@ -92,12 +100,13 @@ def cmd_verify(args) -> int:
             bad = [x for x in live if not x.ok]
             print()
             print(f"  baseline frozen at {snap_doc['fetched_utc'][:10]}; "
-                  f"{confirmed} term(s) computed here are published in OEIS and agree")
+                  f"{confirmed} of the {sum(accepted.values())} terms the OEIS accepted "
+                  f"from here are published in it and agree")
             if bad:
                 # Not a warning. A MISMATCH means a wrong value is in the OEIS
-                # under the author's name, or is in this repository; either way
-                # something has to be corrected by a human, and a green run
-                # would bury it.
+                # under the author's name, or is in this repository; MISSING, that
+                # an editor took a term out again. Either way a human has to look,
+                # and a green run would bury it.
                 print(f"  {len(bad)} sequence(s) NOT confirmed: "
                       + ", ".join(f"{x.seq_id} {x.status}" for x in bad))
                 live_failed = True

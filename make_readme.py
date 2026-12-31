@@ -27,11 +27,18 @@ TEMPLATE = os.path.join(ROOT, "README.template.md")
 OUT = os.path.join(ROOT, "README.md")
 
 
-def load_names() -> dict[str, str]:
-    if not os.path.exists(SURVEY):
-        return {}
-    with open(SURVEY, encoding="utf-8") as fh:
-        return {r["id"]: r["name"] for r in json.load(fh)}
+def survey_source(sources: dict | None) -> str:
+    """Where the list in survey.json comes from, as far as anyone can tell."""
+    if sources:
+        return ("The list was made from two files that the OEIS replaces every day: "
+                + " and ".join(f"`{name}` of {s['last_modified']}"
+                               for name, s in sources.items())
+                + ". Their SHA-256 are in `survey.json`.")
+    return ("The list was first committed on 30 August 2026 and cannot be made again. The two\n"
+            "files behind it were not kept, their date and hash were not written down, and the\n"
+            "OEIS replaces both every day. The total is the number noted then. `survey` now\n"
+            "stores the date and the SHA-256 of both files with the list, and this paragraph is\n"
+            "written from them.")
 
 
 def results_table(results, names) -> str:
@@ -73,14 +80,12 @@ def main() -> int:
     with open(SNAPSHOT, encoding="utf-8") as fh:
         snap_doc = json.load(fh)
     results = check_all(SEQ_DIR, SNAPSHOT)
-    names = load_names()
+    with open(SURVEY, encoding="utf-8") as fh:
+        survey = json.load(fh)
+    names = {r["id"]: r["name"] for r in survey["found"]}
 
     passed = [r for r in results if r.ok]
     extended = [r for r in passed if r.n_new]
-    n_survey = 0
-    if os.path.exists(SURVEY):
-        with open(SURVEY, encoding="utf-8") as fh:
-            n_survey = len(json.load(fh))
 
     fields = {
         "RESULTS_TABLE": results_table(results, names),
@@ -90,7 +95,9 @@ def main() -> int:
         "N_EXTENDED": str(len(extended)),
         "N_NEW_TERMS": str(sum(r.n_new for r in passed)),
         "N_PUBLISHED_CHECKED": str(sum(r.n_published for r in passed)),
-        "N_SURVEY": f"{n_survey:,}",
+        "N_SURVEY": f"{len(survey['found']):,}",
+        "N_SEQUENCES": f"{survey['n_sequences']:,}",
+        "SURVEY_SOURCE": survey_source(survey["sources"]),
         "SNAPSHOT_DATE": snap_doc["fetched_utc"][:10],
     }
 

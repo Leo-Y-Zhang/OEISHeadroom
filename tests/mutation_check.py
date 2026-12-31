@@ -33,7 +33,6 @@ MUTATIONS = [
     ("V07", "oeisheadroom/verify.py", "if len(extra) <= len(contributed):", "if len(extra) < len(contributed):"),
     ("V08", "oeisheadroom/verify.py", "if len(fields) != 2:", "if len(fields) < 2:"),
     ("V09", "oeisheadroom/verify.py", "if n != offset + i:", "if False:"),
-    ("V10", "oeisheadroom/verify.py", 'line.startswith("#") and SYNTHESIZED in line', 'line.startswith("#") or SYNTHESIZED in line'),
     ("V11", "oeisheadroom/verify.py", "worst = min(bad,", "worst = max(bad,"),
     ("V12", "oeisheadroom/verify.py", 'if f.startswith("a") and f.endswith(".py"))\n    out = []', 'if f.startswith("a") or f.endswith(".py"))\n    out = []'),
     ("V13", "oeisheadroom/verify.py", "got[len(published):], elapsed, offset", "got[len(published) - 1:], elapsed, offset"),
@@ -147,10 +146,11 @@ def main():
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="mutation-", dir=scratch) as tmp:
         work = Path(tmp)
-        for directory in ("oeisheadroom", "sequences", "tests"):
+        for directory in ("oeisheadroom", "sequences", "second", "tests"):
             shutil.copytree(root / directory, work / directory,
                             ignore=shutil.ignore_patterns("__pycache__", "mutation_*.json"))
-        shutil.copyfile(root / "published.json", work / "published.json")
+        for name in ("published.json", "accepted.json", "survey.json", "README.md", "make_readme.py"):
+            shutil.copyfile(root / name, work / name)
         gate = [sys.executable, "-B", "-c", GATE, str(cache)]
         tests = ([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"]
                  if args.phase == "before" else [sys.executable, "-B", "-m", "pytest", "-q"])
